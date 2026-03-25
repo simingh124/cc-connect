@@ -1846,6 +1846,9 @@ func TestCmdList_UsesLegacyTextOnPlatformWithoutCardSupport(t *testing.T) {
 	if !strings.Contains(p.sent[0], "Sessions") {
 		t.Fatalf("list text = %q, want legacy list title", p.sent[0])
 	}
+	if !strings.Contains(p.sent[0], "ID: session-a") {
+		t.Fatalf("list text = %q, want session id label", p.sent[0])
+	}
 	if strings.Contains(p.sent[0], "[← 返回]") {
 		t.Fatalf("list text = %q, should not be card fallback text", p.sent[0])
 	}
@@ -3203,6 +3206,9 @@ func TestRenderListCard_MakesEveryVisibleSessionClickable(t *testing.T) {
 
 	if got := countCardActionValues(card, "act:/switch "); got != len(sessions) {
 		t.Fatalf("switch action count = %d, want %d", got, len(sessions))
+	}
+	if got := card.RenderText(); !strings.Contains(got, "ID: "+sessions[0].ID) {
+		t.Fatalf("card text = %q, want session id label", got)
 	}
 
 	btn, ok := findCardAction(card, "act:/switch 6")

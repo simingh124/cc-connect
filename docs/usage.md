@@ -558,6 +558,20 @@ cc-connect daemon logs [-f]
 cc-connect daemon uninstall
 ```
 
+For containers or environments without systemd/launchd, you can also install
+tmux helper scripts:
+
+```bash
+bash ./scripts/install-tmux-service.sh ~/.cc-connect
+~/.cc-connect/start.sh
+~/.cc-connect/status.sh
+~/.cc-connect/restart.sh
+~/.cc-connect/stop.sh
+```
+
+If you need machine-local environment overrides such as proxies, copy
+`~/.cc-connect/env.example.sh` to `~/.cc-connect/env.sh`.
+
 ---
 
 ## Multi-Workspace Mode

@@ -3210,6 +3210,33 @@ const listPageSize = 20
 // dirCardPageSize is the max directory history rows per card page (Feishu / other card UIs).
 const dirCardPageSize = 20
 
+func (e *Engine) sessionListDisplayName(sessions *SessionManager, sessionID, summary string) string {
+	displayName := sessions.GetSessionName(sessionID)
+	if displayName != "" {
+		return "📌 " + displayName
+	}
+	displayName = strings.ReplaceAll(summary, "\n", " ")
+	displayName = strings.Join(strings.Fields(displayName), " ")
+	if displayName == "" {
+		displayName = e.i18n.T(MsgListEmptySummary)
+	}
+	if len([]rune(displayName)) > 40 {
+		displayName = string([]rune(displayName)[:40]) + "…"
+	}
+	return displayName
+}
+
+func (e *Engine) sessionListIDLabel(id string) string {
+	return strings.TrimSuffix(e.i18n.Tf(MsgCronIDLabel, id), "\n")
+}
+
+func (e *Engine) sessionListItemText(marker string, index int, displayName string, s AgentSessionInfo) string {
+	return fmt.Sprintf("%s\n   %s",
+		e.i18n.Tf(MsgListItem, marker, index, displayName, s.MessageCount, s.ModifiedAt.Format("01-02 15:04")),
+		e.sessionListIDLabel(s.ID),
+	)
+}
+
 func (e *Engine) cmdList(p Platform, msg *Message, args []string) {
 	agent, sessions, _, err := e.commandContext(p, msg)
 	if err != nil {
@@ -3263,21 +3290,9 @@ func (e *Engine) cmdList(p Platform, msg *Message, args []string) {
 			if s.ID == activeAgentID {
 				marker = "▶"
 			}
-			displayName := sessions.GetSessionName(s.ID)
-			if displayName != "" {
-				displayName = "📌 " + displayName
-			} else {
-				displayName = strings.ReplaceAll(s.Summary, "\n", " ")
-				displayName = strings.Join(strings.Fields(displayName), " ")
-				if displayName == "" {
-					displayName = "(empty)"
-				}
-				if len([]rune(displayName)) > 40 {
-					displayName = string([]rune(displayName)[:40]) + "…"
-				}
-			}
-			sb.WriteString(fmt.Sprintf("%s **%d.** %s · **%d** msgs · %s\n",
-				marker, i+1, displayName, s.MessageCount, s.ModifiedAt.Format("01-02 15:04")))
+			displayName := e.sessionListDisplayName(sessions, s.ID, s.Summary)
+			sb.WriteString(e.sessionListItemText(marker, i+1, displayName, s))
+			sb.WriteByte('\n')
 		}
 		if totalPages > 1 {
 			sb.WriteString(fmt.Sprintf(e.i18n.T(MsgListPageHint), page, totalPages))
@@ -6806,25 +6821,13 @@ func (e *Engine) renderListCard(sessionKey string, page int) (*Card, error) {
 		if s.ID == activeAgentID {
 			marker = "▶"
 		}
-		displayName := sessions.GetSessionName(s.ID)
-		if displayName != "" {
-			displayName = "📌 " + displayName
-		} else {
-			displayName = strings.ReplaceAll(s.Summary, "\n", " ")
-			displayName = strings.Join(strings.Fields(displayName), " ")
-			if displayName == "" {
-				displayName = e.i18n.T(MsgListEmptySummary)
-			}
-			if len([]rune(displayName)) > 40 {
-				displayName = string([]rune(displayName)[:40]) + "…"
-			}
-		}
+		displayName := e.sessionListDisplayName(sessions, s.ID, s.Summary)
 		btnType := "default"
 		if s.ID == activeAgentID {
 			btnType = "primary"
 		}
 		cb.ListItemBtn(
-			e.i18n.Tf(MsgListItem, marker, i+1, displayName, s.MessageCount, s.ModifiedAt.Format("01-02 15:04")),
+			e.sessionListItemText(marker, i+1, displayName, s),
 			fmt.Sprintf("#%d", i+1),
 			btnType,
 			fmt.Sprintf("act:/switch %d", i+1),

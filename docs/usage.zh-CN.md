@@ -571,6 +571,20 @@ cc-connect daemon logs [-f]
 cc-connect daemon uninstall
 ```
 
+如果你在容器里运行，或者环境里没有 systemd/launchd，也可以安装 tmux
+辅助脚本：
+
+```bash
+bash ./scripts/install-tmux-service.sh ~/.cc-connect
+~/.cc-connect/start.sh
+~/.cc-connect/status.sh
+~/.cc-connect/restart.sh
+~/.cc-connect/stop.sh
+```
+
+如果你需要机器本地的环境变量覆盖，例如代理配置，可以把
+`~/.cc-connect/env.example.sh` 复制为 `~/.cc-connect/env.sh` 后再编辑。
+
 ---
 
 ## 多工作区模式

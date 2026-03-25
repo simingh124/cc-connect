@@ -743,6 +743,40 @@ Logs auto-rotate at the configured max size and keep one backup.
 cc-connect daemon uninstall
 ```
 
+### Tmux helper scripts for containers or non-systemd environments
+
+If you prefer a tmux-managed background process, or your environment does not
+have systemd/launchd, install the helper scripts into `~/.cc-connect`:
+
+```bash
+# From a source checkout
+bash ./scripts/install-tmux-service.sh ~/.cc-connect
+
+# Or directly from GitHub
+curl -fsSL https://raw.githubusercontent.com/chenhg5/cc-connect/main/scripts/install-tmux-service.sh | bash -s -- ~/.cc-connect
+```
+
+This creates:
+
+- `~/.cc-connect/start.sh`
+- `~/.cc-connect/stop.sh`
+- `~/.cc-connect/status.sh`
+- `~/.cc-connect/restart.sh`
+- `~/.cc-connect/env.example.sh`
+
+Use them like this:
+
+```bash
+~/.cc-connect/start.sh
+~/.cc-connect/status.sh
+~/.cc-connect/restart.sh
+~/.cc-connect/stop.sh
+```
+
+If you need local-only environment variables such as proxies, copy
+`~/.cc-connect/env.example.sh` to `~/.cc-connect/env.sh` and edit it. The
+helper scripts will source `env.sh` automatically when present.
+
 ## Additional Features
 
 The following additional features are available:
