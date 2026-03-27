@@ -957,8 +957,10 @@ app_secret = "your-feishu-app-secret"
 # =============================================================================
 # Requires: npm install -g @openai/codex
 # 需要安装：npm install -g @openai/codex
-# Codex uses `codex exec --json` under the hood.
-# Codex 底层使用 `codex exec --json` 命令。
+# Codex uses `codex app-server` for "default"/"plan",
+# and `codex exec --json` for "auto-edit"/"full-auto"/"yolo".
+# Codex 在 "default"/"plan" 下使用 `codex app-server`，
+# 在 "auto-edit"/"full-auto"/"yolo" 下使用 `codex exec --json`。
 
 # [[projects]]
 # name = "my-codex-project"
@@ -968,10 +970,11 @@ app_secret = "your-feishu-app-secret"
 #
 # [projects.agent.options]
 # work_dir = "/path/to/project"
-# mode = "suggest"  # "suggest" | "auto-edit" | "full-auto" | "yolo"
+# mode = "default"  # "default" | "plan" | "auto-edit" | "full-auto" | "yolo"
 #
 # Mode options / 模式说明:
-# - "suggest":   ask permission for every tool call (default, safest) / 每次调用都需确认（默认，最安全）
+# - "default":   Codex default collaboration mode / Codex 默认协作模式
+# - "plan":      plan first without applying changes / 先规划，不直接修改
 # - "auto-edit": auto-approve file edits, ask for shell commands / 文件编辑自动通过，Shell 命令仍需确认
 # - "full-auto": auto-approve everything with workspace sandbox / 全部自动通过，工作区沙箱保护
 # - "yolo":      bypass all approvals and sandbox (dangerous) / 跳过所有审批和沙箱（危险）

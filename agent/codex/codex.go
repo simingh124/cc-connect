@@ -20,18 +20,19 @@ func init() {
 	core.RegisterAgent("codex", New)
 }
 
-// Agent drives OpenAI Codex CLI using `codex exec --json`.
+// Agent drives OpenAI Codex CLI.
 //
-// Modes (maps to codex exec flags):
-//   - "suggest":   default, no special flags (safe commands only)
-//   - "auto-edit": --full-auto (sandbox-protected auto execution)
-//   - "full-auto": --full-auto (sandbox-protected auto execution)
-//   - "yolo":      --dangerously-bypass-approvals-and-sandbox
+// Modes:
+//   - "default":   Codex app-server collaboration default mode
+//   - "plan":      Codex app-server collaboration plan mode
+//   - "auto-edit": codex exec --full-auto
+//   - "full-auto": codex exec --full-auto
+//   - "yolo":      codex exec --dangerously-bypass-approvals-and-sandbox
 type Agent struct {
 	workDir         string
 	model           string
 	reasoningEffort string
-	mode            string // "suggest" | "auto-edit" | "full-auto" | "yolo"
+	mode            string // "default" | "plan" | "auto-edit" | "full-auto" | "yolo"
 	providers       []core.ProviderConfig
 	activeIdx       int // -1 = no provider set
 	sessionEnv      []string
@@ -63,6 +64,10 @@ func New(opts map[string]any) (core.Agent, error) {
 
 func normalizeMode(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "default", "suggest", "safe":
+		return "default"
+	case "plan":
+		return "plan"
 	case "auto-edit", "autoedit", "auto_edit", "edit":
 		return "auto-edit"
 	case "full-auto", "fullauto", "full_auto", "auto":
@@ -70,7 +75,16 @@ func normalizeMode(raw string) string {
 	case "yolo", "bypass", "dangerously-bypass":
 		return "yolo"
 	default:
-		return "suggest"
+		return "default"
+	}
+}
+
+func isAppServerMode(mode string) bool {
+	switch normalizeMode(mode) {
+	case "default", "plan":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -303,6 +317,9 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 	}
 	a.mu.Unlock()
 
+	if isAppServerMode(mode) {
+		return newAppServerSession(ctx, a.workDir, model, reasoningEffort, mode, sessionID, extraEnv)
+	}
 	return newCodexSession(ctx, a.workDir, model, reasoningEffort, mode, sessionID, extraEnv)
 }
 
@@ -458,7 +475,8 @@ func (a *Agent) providerEnvLocked() []string {
 
 func (a *Agent) PermissionModes() []core.PermissionModeInfo {
 	return []core.PermissionModeInfo{
-		{Key: "suggest", Name: "Suggest", NameZh: "建议", Desc: "Ask permission for every tool call", DescZh: "每次工具调用都需确认"},
+		{Key: "default", Name: "Suggest", NameZh: "建议", Desc: "Codex default collaboration mode", DescZh: "Codex 默认协作模式"},
+		{Key: "plan", Name: "Plan", NameZh: "规划模式", Desc: "Plan first without applying changes", DescZh: "先规划，不直接修改"},
 		{Key: "auto-edit", Name: "Auto Edit", NameZh: "自动编辑", Desc: "Auto-approve file edits, ask for shell commands", DescZh: "自动允许文件编辑，Shell 命令需确认"},
 		{Key: "full-auto", Name: "Full Auto", NameZh: "全自动", Desc: "Auto-approve with workspace sandbox", DescZh: "自动通过（工作区沙箱）"},
 		{Key: "yolo", Name: "YOLO", NameZh: "YOLO 模式", Desc: "Bypass all approvals and sandbox", DescZh: "跳过所有审批和沙箱"},

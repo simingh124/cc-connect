@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -14,6 +15,8 @@ import (
 )
 
 const codexUsageURL = "https://chatgpt.com/backend-api/wham/usage"
+
+var lookupCodexLoginStatus = queryCodexLoginStatus
 
 type codexOAuthTokens struct {
 	AccessToken string
@@ -53,6 +56,16 @@ type codexUsageCredits struct {
 func (a *Agent) GetUsage(ctx context.Context) (*core.UsageReport, error) {
 	tokens, err := a.readOAuthTokens(os.ReadFile)
 	if err != nil {
+		if status, statusErr := lookupCodexLoginStatus(ctx); statusErr == nil {
+			switch normalizeCodexLoginStatus(status) {
+			case "not_logged_in":
+				return nil, fmt.Errorf("codex login status: not logged in")
+			case "api_key":
+				return nil, fmt.Errorf("codex login status: API key login does not expose ChatGPT usage buckets")
+			case "chatgpt":
+				return nil, fmt.Errorf("codex login status reports a ChatGPT login, but OAuth tokens were not readable from auth.json")
+			}
+		}
 		return nil, err
 	}
 	return a.fetchUsage(ctx, http.DefaultClient, tokens)
@@ -192,4 +205,30 @@ func codexAuthPath() (string, error) {
 		codexHome = filepath.Join(home, ".codex")
 	}
 	return filepath.Join(codexHome, "auth.json"), nil
+}
+
+func queryCodexLoginStatus(ctx context.Context) (string, error) {
+	cmd := exec.CommandContext(ctx, "codex", "login", "status")
+	out, err := cmd.CombinedOutput()
+	status := strings.TrimSpace(string(out))
+	if err != nil && status == "" {
+		return "", fmt.Errorf("codex login status: %w", err)
+	}
+	return status, nil
+}
+
+func normalizeCodexLoginStatus(status string) string {
+	status = strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(status)), " "))
+	switch {
+	case status == "":
+		return ""
+	case strings.Contains(status, "not logged in"):
+		return "not_logged_in"
+	case strings.Contains(status, "logged in using an api key"):
+		return "api_key"
+	case strings.Contains(status, "chatgpt"):
+		return "chatgpt"
+	default:
+		return ""
+	}
 }

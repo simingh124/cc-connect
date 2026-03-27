@@ -147,6 +147,9 @@ const (
 	MsgQuietGlobalOn             MsgKey = "quiet_global_on"
 	MsgQuietGlobalOff            MsgKey = "quiet_global_off"
 	MsgModeChanged               MsgKey = "mode_changed"
+	MsgDefaultRestored           MsgKey = "default_restored"
+	MsgDefaultNoop               MsgKey = "default_noop"
+	MsgDefaultNoPreviousMode     MsgKey = "default_no_previous_mode"
 	MsgModeNotSupported          MsgKey = "mode_not_supported"
 	MsgSessionRestarting         MsgKey = "session_restarting"
 	MsgSessionNotStarted         MsgKey = "session_not_started"
@@ -457,6 +460,8 @@ const (
 	MsgBuiltinCmdModel     MsgKey = "model"
 	MsgBuiltinCmdReasoning MsgKey = "reasoning"
 	MsgBuiltinCmdMode      MsgKey = "mode"
+	MsgBuiltinCmdPlan      MsgKey = "plan"
+	MsgBuiltinCmdDefault   MsgKey = "default"
 	MsgBuiltinCmdLang      MsgKey = "lang"
 	MsgBuiltinCmdQuiet     MsgKey = "quiet"
 	MsgBuiltinCmdCompress  MsgKey = "compress"
@@ -722,6 +727,27 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "🔄 権限モードを **%s** に切り替えました。新しいセッションで有効になります。",
 		LangSpanish:            "🔄 Modo de permisos cambiado a **%s**. Las nuevas sesiones usarán este modo.",
 	},
+	MsgDefaultRestored: {
+		LangEnglish:            "↩️ Exited plan mode. Restored permission mode to **%s**. New sessions will use this mode.",
+		LangChinese:            "↩️ 已退出 plan 模式，并恢复到 **%s**。新会话将使用此模式。",
+		LangTraditionalChinese: "↩️ 已退出 plan 模式，並恢復到 **%s**。新會話將使用此模式。",
+		LangJapanese:           "↩️ Plan モードを終了し、権限モードを **%s** に戻しました。新しいセッションで有効になります。",
+		LangSpanish:            "↩️ Se salió del modo plan. El modo de permisos se restauró a **%s**. Las nuevas sesiones usarán este modo.",
+	},
+	MsgDefaultNoop: {
+		LangEnglish:            "Current permission mode is already **%s**. `/default` only exits plan mode and does not change the current mode here.",
+		LangChinese:            "当前权限模式已经是 **%s**。`/default` 只用于退出 plan 模式，这里不会更改当前模式。",
+		LangTraditionalChinese: "目前權限模式已是 **%s**。`/default` 只用於退出 plan 模式，這裡不會變更目前模式。",
+		LangJapanese:           "現在の権限モードはすでに **%s** です。`/default` は plan モードを終了するためだけに使われ、ここでは現在のモードを変更しません。",
+		LangSpanish:            "El modo de permisos actual ya es **%s**. `/default` solo sale del modo plan y aquí no cambia el modo actual.",
+	},
+	MsgDefaultNoPreviousMode: {
+		LangEnglish:            "No previous permission mode was recorded before plan mode. Current mode remains **%s**.",
+		LangChinese:            "进入 plan 模式前没有记录到可恢复的权限模式，当前仍保持 **%s**。",
+		LangTraditionalChinese: "進入 plan 模式前沒有記錄到可恢復的權限模式，目前仍保持 **%s**。",
+		LangJapanese:           "Plan モードに入る前の権限モードが記録されていません。現在のモード **%s** のままです。",
+		LangSpanish:            "No se registró un modo de permisos previo antes del modo plan. El modo actual sigue siendo **%s**.",
+	},
 	MsgModeNotSupported: {
 		LangEnglish:            "This agent does not support permission mode switching.",
 		LangChinese:            "当前 Agent 不支持权限模式切换。",
@@ -814,7 +840,7 @@ var messages = map[MsgKey]map[Language]string{
 			"Custom commands: define via `/commands add` or `[[commands]]` in config.toml.\n\n" +
 			"Command aliases: use `/alias add <trigger> <command>` or `[[aliases]]` in config.toml.\n\n" +
 			"Agent skills: auto-discovered from .claude/skills/<name>/SKILL.md etc.\n\n" +
-			"Permission modes: default / edit / plan / yolo",
+			"Permission modes: default / plan / auto-edit / full-auto / yolo",
 		LangChinese: "📖 可用命令\n\n" +
 			"/new [名称]\n  创建新会话\n\n" +
 			"/list\n  列出 Agent 会话列表\n\n" +
@@ -942,7 +968,7 @@ var messages = map[MsgKey]map[Language]string{
 			"カスタムコマンド: `/commands add` または config.toml の `[[commands]]` で定義。\n\n" +
 			"コマンドエイリアス: `/alias add <トリガー> <コマンド>` または config.toml の `[[aliases]]` で定義。\n\n" +
 			"エージェントスキル: .claude/skills/<name>/SKILL.md などから自動検出。\n\n" +
-			"権限モード: default / edit / plan / yolo",
+			"権限モード: default / plan / auto-edit / full-auto / yolo",
 		LangSpanish: "📖 Comandos disponibles\n\n" +
 			"/new [nombre]\n  Iniciar una nueva sesión\n\n" +
 			"/list\n  Listar sesiones del agente\n\n" +
@@ -984,7 +1010,7 @@ var messages = map[MsgKey]map[Language]string{
 			"Comandos personalizados: use `/commands add` o defina `[[commands]]` en config.toml.\n\n" +
 			"Alias de comandos: use `/alias add <trigger> <comando>` o `[[aliases]]` en config.toml.\n\n" +
 			"Skills del agente: descubiertos de .claude/skills/<name>/SKILL.md etc.\n\n" +
-			"Modos de permisos: default / edit / plan / yolo",
+			"Modos de permisos: default / plan / auto-edit / full-auto / yolo",
 	},
 	MsgHelpTitle: {
 		LangEnglish:            "cc-connect Help",
@@ -2012,11 +2038,11 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "Uso: `/reasoning <número>` o `/reasoning <low|medium|high|xhigh>`",
 	},
 	MsgModeUsage: {
-		LangEnglish:            "\nUse `/mode <name>` to switch.\nAvailable: `default` / `edit` / `plan` / `yolo`",
-		LangChinese:            "\n使用 `/mode <名称>` 切换模式\n可用值: `default` / `edit` / `plan` / `yolo`",
-		LangTraditionalChinese: "\n使用 `/mode <名稱>` 切換模式\n可用值: `default` / `edit` / `plan` / `yolo`",
-		LangJapanese:           "\n`/mode <名前>` で切り替え\n選択肢: `default` / `edit` / `plan` / `yolo`",
-		LangSpanish:            "\nUse `/mode <nombre>` para cambiar.\nDisponibles: `default` / `edit` / `plan` / `yolo`",
+		LangEnglish:            "\nUse `/mode <name>` to switch.\nAvailable: `default` / `plan` / `auto-edit` / `full-auto` / `yolo`",
+		LangChinese:            "\n使用 `/mode <名称>` 切换模式\n可用值: `default` / `plan` / `auto-edit` / `full-auto` / `yolo`",
+		LangTraditionalChinese: "\n使用 `/mode <名稱>` 切換模式\n可用值: `default` / `plan` / `auto-edit` / `full-auto` / `yolo`",
+		LangJapanese:           "\n`/mode <名前>` で切り替え\n選択肢: `default` / `plan` / `auto-edit` / `full-auto` / `yolo`",
+		LangSpanish:            "\nUse `/mode <nombre>` para cambiar.\nDisponibles: `default` / `plan` / `auto-edit` / `full-auto` / `yolo`",
 	},
 	MsgLangSelectPlaceholder: {
 		LangEnglish: "Select language", LangChinese: "选择语言", LangTraditionalChinese: "選擇語言",
@@ -3053,6 +3079,20 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "查看/切換權限模式，參數: [名稱]",
 		LangJapanese:           "権限モードの表示/切り替え、引数: [名前]",
 		LangSpanish:            "Ver/cambiar modo de permisos, arg: [nombre]",
+	},
+	MsgBuiltinCmdPlan: {
+		LangEnglish:            "Switch to plan collaboration mode",
+		LangChinese:            "切换到规划协作模式",
+		LangTraditionalChinese: "切換到規劃協作模式",
+		LangJapanese:           "Plan 協調モードに切り替え",
+		LangSpanish:            "Cambiar al modo de colaboración plan",
+	},
+	MsgBuiltinCmdDefault: {
+		LangEnglish:            "Exit plan mode and restore the previous mode",
+		LangChinese:            "退出 plan 模式并恢复到之前的模式",
+		LangTraditionalChinese: "退出 plan 模式並恢復到之前的模式",
+		LangJapanese:           "Plan モードを終了して以前のモードに戻す",
+		LangSpanish:            "Salir del modo plan y restaurar el modo anterior",
 	},
 	MsgBuiltinCmdLang: {
 		LangEnglish:            "View/switch language, arg: [en|zh|zh-TW|ja|es|auto]",

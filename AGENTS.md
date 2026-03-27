@@ -1,5 +1,8 @@
 # CC-Connect Development Guide
 
+Before changing this repo, read [PROGRAM.md](/mnt/step3-abla/siming/code_repo/cc-connect-latest/PROGRAM.md). It is the project-specific dynamic knowledge base for this checkout: validated environment facts, repo-local pitfalls, deployment gotchas, and debugging lessons that are easy to miss if you only read the code.
+After meaningful debugging or development work in this repo, update [PROGRAM.md](/mnt/step3-abla/siming/code_repo/cc-connect-latest/PROGRAM.md) only when you have new project-specific, high-value lessons that will reduce future trial-and-error. Do not append generic tool usage, basic Git/Go knowledge, or one-off operation logs.
+
 ## Project Overview
 
 CC-Connect is a bridge that connects AI coding agents (Claude Code, Codex, Gemini CLI, Cursor, etc.) with messaging platforms (Feishu/Lark, Telegram, Discord, Slack, DingTalk, WeChat Work, QQ, LINE). Users interact with their coding agent through their preferred messaging app.

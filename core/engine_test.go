@@ -2947,6 +2947,118 @@ func TestCmdMode_AppliesLiveModeWithoutReset(t *testing.T) {
 	}
 }
 
+func TestHandleCommand_PlanAndDefault(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubModelModeAgent{}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	msg := &Message{SessionKey: "test:user1", ReplyCtx: "ctx"}
+
+	if !e.handleCommand(p, msg, "/plan") {
+		t.Fatal("handleCommand(/plan) = false, want true")
+	}
+	if got := agent.GetMode(); got != "plan" {
+		t.Fatalf("agent mode after /plan = %q, want plan", got)
+	}
+
+	if !e.handleCommand(p, msg, "/default") {
+		t.Fatal("handleCommand(/default) = false, want true")
+	}
+	if got := agent.GetMode(); got != "default" {
+		t.Fatalf("agent mode after /default = %q, want default", got)
+	}
+}
+
+func TestHandleCommand_DefaultRestoresModeBeforePlan(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubModelModeAgent{mode: "yolo"}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	msg := &Message{SessionKey: "test:user1", ReplyCtx: "ctx"}
+
+	if !e.handleCommand(p, msg, "/plan") {
+		t.Fatal("handleCommand(/plan) = false, want true")
+	}
+	if got := agent.GetMode(); got != "plan" {
+		t.Fatalf("agent mode after /plan = %q, want plan", got)
+	}
+	if got := e.sessions.GetOrCreateActive(msg.SessionKey).GetPlanReturnMode(); got != "yolo" {
+		t.Fatalf("plan return mode = %q, want yolo", got)
+	}
+
+	if !e.handleCommand(p, msg, "/default") {
+		t.Fatal("handleCommand(/default) = false, want true")
+	}
+	if got := agent.GetMode(); got != "yolo" {
+		t.Fatalf("agent mode after /default = %q, want yolo", got)
+	}
+	if got := e.sessions.GetOrCreateActive(msg.SessionKey).GetPlanReturnMode(); got != "" {
+		t.Fatalf("plan return mode after restore = %q, want empty", got)
+	}
+}
+
+func TestHandleCommand_DefaultNoopOutsidePlan(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubModelModeAgent{mode: "yolo"}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	msg := &Message{SessionKey: "test:user1", ReplyCtx: "ctx"}
+
+	if !e.handleCommand(p, msg, "/default") {
+		t.Fatal("handleCommand(/default) = false, want true")
+	}
+	if got := agent.GetMode(); got != "yolo" {
+		t.Fatalf("agent mode after noop /default = %q, want yolo", got)
+	}
+	if len(p.sent) != 1 || !strings.Contains(p.sent[0], "does not change the current mode") {
+		t.Fatalf("sent = %v, want noop /default explanation", p.sent)
+	}
+}
+
+func TestCmdMode_NonLiveChangeResetsSessionState(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubModelModeAgent{mode: "full-auto"}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	msg := &Message{SessionKey: "test:user1", ReplyCtx: "ctx"}
+
+	s := e.sessions.GetOrCreateActive(msg.SessionKey)
+	s.SetAgentSessionID("old-thread", "stub")
+	s.AddHistory("user", "hello")
+
+	e.cmdMode(p, msg, []string{"plan"})
+
+	if got := agent.GetMode(); got != "plan" {
+		t.Fatalf("agent mode after /mode plan = %q, want plan", got)
+	}
+	if got := s.GetAgentSessionID(); got != "" {
+		t.Fatalf("agent session id after non-live /mode change = %q, want empty", got)
+	}
+	if got := len(s.GetHistory(0)); got != 0 {
+		t.Fatalf("history len after non-live /mode change = %d, want 0", got)
+	}
+}
+
+func TestCmdDefault_NonLiveRestoreResetsSessionState(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubModelModeAgent{mode: "plan"}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	msg := &Message{SessionKey: "test:user1", ReplyCtx: "ctx"}
+
+	s := e.sessions.GetOrCreateActive(msg.SessionKey)
+	s.SetPlanReturnMode("full-auto")
+	s.SetAgentSessionID("old-thread", "stub")
+	s.AddHistory("user", "hello")
+
+	e.cmdDefault(p, msg)
+
+	if got := agent.GetMode(); got != "full-auto" {
+		t.Fatalf("agent mode after /default restore = %q, want full-auto", got)
+	}
+	if got := s.GetAgentSessionID(); got != "" {
+		t.Fatalf("agent session id after non-live /default restore = %q, want empty", got)
+	}
+	if got := len(s.GetHistory(0)); got != 0 {
+		t.Fatalf("history len after non-live /default restore = %d, want 0", got)
+	}
+}
+
 func TestCmdStatus_UsesLegacyTextOnPlatformWithoutCardSupport(t *testing.T) {
 	p := &stubPlatformEngine{n: "plain"}
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
@@ -4492,6 +4604,92 @@ func TestFreshSessionRespectedAfterFirstConnection(t *testing.T) {
 	}
 }
 
+func TestForceFreshNextTurn_SkipsContinueBridgeOnFirstConnection(t *testing.T) {
+	agent := &stubStartSessionAgent{}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	e := &Engine{
+		agent:             agent,
+		sessions:          NewSessionManager(""),
+		ctx:               ctx,
+		i18n:              NewI18n("en"),
+		interactiveStates: make(map[string]*interactiveState),
+		display:           DisplayCfg{},
+	}
+
+	session := e.sessions.GetOrCreateActive("test:user-force-fresh")
+	session.MarkForceFreshNextTurn()
+
+	p := &stubPlatformEngine{n: "test"}
+	state := e.getOrCreateInteractiveStateWith("test:user-force-fresh", p, "ctx", session, e.sessions, nil, "", true, nil)
+
+	if state.agentSession == nil {
+		t.Fatal("expected agentSession to be non-nil")
+	}
+
+	agent.mu.Lock()
+	calls := append([]string{}, agent.calls...)
+	agent.mu.Unlock()
+
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 StartSession call, got %d: %v", len(calls), calls)
+	}
+	if calls[0] != "" {
+		t.Fatalf("StartSession call = %q, want empty string for force-fresh session", calls[0])
+	}
+	if session.ShouldForceFreshNextTurn() {
+		t.Fatal("ShouldForceFreshNextTurn() = true after session start, want false")
+	}
+}
+
+func TestCmdNew_MarksFreshNextTurn(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+
+	msg := &Message{SessionKey: "test:user-new", ReplyCtx: "ctx"}
+	current := e.sessions.GetOrCreateActive(msg.SessionKey)
+	current.SetAgentSessionID("old-thread", "stub")
+
+	e.cmdNew(p, msg, nil)
+
+	fresh := e.sessions.GetOrCreateActive(msg.SessionKey)
+	if !fresh.ShouldForceFreshNextTurn() {
+		t.Fatal("new active session should force a fresh first turn")
+	}
+	if got := fresh.GetAgentSessionID(); got != "" {
+		t.Fatalf("new session AgentSessionID = %q, want empty", got)
+	}
+}
+
+func TestExecuteCardActionNew_MarksOldAndNewSessionsFresh(t *testing.T) {
+	e := NewEngine("test", &stubAgent{}, []Platform{&stubPlatformEngine{n: "card"}}, "", LangEnglish)
+	sessionKey := "test:user-card-new"
+	oldSession := e.sessions.GetOrCreateActive(sessionKey)
+	oldSession.SetAgentSessionID("old-thread", "stub")
+
+	e.executeCardAction("/new", "", sessionKey)
+
+	if got := oldSession.GetAgentSessionID(); got != "" {
+		t.Fatalf("old session AgentSessionID = %q, want empty", got)
+	}
+	if !oldSession.ShouldForceFreshNextTurn() {
+		t.Fatal("old session ShouldForceFreshNextTurn() = false, want true")
+	}
+
+	fresh := e.sessions.GetOrCreateActive(sessionKey)
+	if fresh == oldSession {
+		t.Fatal("active session was not replaced after card /new")
+	}
+	if got := fresh.GetAgentSessionID(); got != "" {
+		t.Fatalf("new session AgentSessionID = %q, want empty", got)
+	}
+	if !fresh.ShouldForceFreshNextTurn() {
+		t.Fatal("new session ShouldForceFreshNextTurn() = false, want true")
+	}
+}
+
 func TestWorkspaceReconnectWithSavedSessionIDSkipsContinueBridge(t *testing.T) {
 	agent := &stubStartSessionAgent{}
 
@@ -5029,6 +5227,22 @@ func TestExecuteCardAction_ModeCleansUpWithInteractiveKey(t *testing.T) {
 	e.interactiveMu.Unlock()
 	if exists {
 		t.Error("expected interactive state to be cleaned up after /mode")
+	}
+}
+
+func TestExecuteCardAction_ModePlanStoresReturnMode(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubModelModeAgent{mode: "yolo"}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+
+	sessionKey := "feishu:channel1:user1"
+	e.executeCardAction("/mode", "plan", sessionKey)
+
+	if got := agent.GetMode(); got != "plan" {
+		t.Fatalf("agent mode after card /mode plan = %q, want plan", got)
+	}
+	if got := e.sessions.GetOrCreateActive(sessionKey).GetPlanReturnMode(); got != "yolo" {
+		t.Fatalf("plan return mode after card /mode plan = %q, want yolo", got)
 	}
 }
 
@@ -6993,7 +7207,7 @@ func TestCmdStatus_ShowsUserID(t *testing.T) {
 		ReplyCtx:   "ctx",
 		Content:    "/status",
 	}
-	e.handleCommand(p, msg, msg.Content)
+	e.cmdStatus(p, msg)
 
 	if len(p.sent) == 0 {
 		t.Fatal("expected /status to produce a reply")
@@ -7001,6 +7215,357 @@ func TestCmdStatus_ShowsUserID(t *testing.T) {
 	if !strings.Contains(p.sent[0], "myuser123") {
 		t.Errorf("expected status to contain user ID 'myuser123', got: %s", p.sent[0])
 	}
+}
+
+func TestCmdStatus_IsHandledAsBuiltinCommand(t *testing.T) {
+	e := newTestEngine()
+	p := &stubPlatformEngine{n: "test"}
+
+	msg := &Message{
+		SessionKey: "test:ch1:user1",
+		Platform:   "test",
+		UserID:     "user1",
+		ReplyCtx:   "ctx",
+		Content:    "/status",
+	}
+
+	if handled := e.handleCommand(p, msg, msg.Content); !handled {
+		t.Fatal("handleCommand(/status) = false, want true so the command is handled by cc-connect")
+	}
+	if len(p.sent) == 0 {
+		t.Fatal("expected /status to produce a builtin status reply")
+	}
+	if strings.Contains(p.sent[0], "not a cc-connect command") {
+		t.Fatalf("unexpected forwarding notice: %s", p.sent[0])
+	}
+	if !strings.Contains(p.sent[0], "Agent:") {
+		t.Fatalf("unexpected status reply: %s", p.sent[0])
+	}
+}
+
+func TestCmdDetails_ShowsSessionBindingAndTranscriptInfo(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubDetailsAgent{
+		stubModelModeAgent: stubModelModeAgent{
+			model:           "gpt-5.4",
+			mode:            "plan",
+			reasoningEffort: "high",
+		},
+		workDir: "/repo/current",
+		details: &SessionDetails{
+			Originator:          "cc-connect",
+			Source:              "cli",
+			Cwd:                 "/repo/current",
+			Model:               "gpt-5.4",
+			ReasoningEffort:     "high",
+			CollaborationMode:   "plan",
+			ApprovalPolicy:      "never",
+			SandboxMode:         "danger-full-access",
+			OfficialContextPct:  42,
+			HasOfficialContext:  true,
+			ModelContextWindow:  243200,
+			LastTurnTotalTokens: 12345,
+		},
+	}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+
+	msg := &Message{
+		SessionKey: "test:ch1:user1",
+		Platform:   "test",
+		UserID:     "user1",
+		ReplyCtx:   "ctx",
+		Content:    "/details",
+	}
+	session := e.sessions.GetOrCreateActive(msg.SessionKey)
+	session.SetAgentSessionID("thread-42", "codex")
+
+	if !e.handleCommand(p, msg, msg.Content) {
+		t.Fatal("handleCommand(/details) = false, want true")
+	}
+	if len(p.sent) == 0 {
+		t.Fatal("expected /details to produce a reply")
+	}
+
+	got := p.sent[0]
+	for _, want := range []string{
+		"Binding: Bound",
+		"thread-42",
+		"danger-full-access",
+		"gpt-5.4",
+		"/repo/current",
+		"Effective Context Window: 243200",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("details output missing %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "\n- Context Window:") {
+		t.Fatalf("details output should use effective context window label: %s", got)
+	}
+	if strings.Contains(got, "Official Context %:") {
+		t.Fatalf("details output should not include official context line: %s", got)
+	}
+	if agent.usageCalls != 0 {
+		t.Fatalf("GetUsage called %d times, want 0", agent.usageCalls)
+	}
+}
+
+func TestCmdDetails_RuntimeFallsBackToTranscriptMetadata(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubDetailsAgent{
+		stubModelModeAgent: stubModelModeAgent{
+			mode: "plan",
+		},
+		workDir: "/repo/current",
+		details: &SessionDetails{
+			Model:           "gpt-5.4",
+			ReasoningEffort: "xhigh",
+		},
+	}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+
+	msg := &Message{
+		SessionKey: "test:ch1:user1",
+		Platform:   "test",
+		UserID:     "user1",
+		ReplyCtx:   "ctx",
+		Content:    "/details",
+	}
+	session := e.sessions.GetOrCreateActive(msg.SessionKey)
+	session.SetAgentSessionID("thread-42", "codex")
+
+	if !e.handleCommand(p, msg, msg.Content) {
+		t.Fatal("handleCommand(/details) = false, want true")
+	}
+	if len(p.sent) == 0 {
+		t.Fatal("expected /details to produce a reply")
+	}
+
+	got := p.sent[0]
+	if strings.Contains(got, "Runtime\n- Agent: stub\n- Mode: plan\n- Model: N/A\n- Reasoning: N/A") {
+		t.Fatalf("runtime block did not fall back to transcript metadata: %s", got)
+	}
+	if !strings.Contains(got, "Runtime\n- Agent: stub\n- Mode: plan\n- Model: gpt-5.4\n- Reasoning: xhigh") {
+		t.Fatalf("runtime block missing transcript fallback values: %s", got)
+	}
+}
+
+func TestCmdDetails_DoesNotShowContextPercent(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubDetailsAgent{
+		stubModelModeAgent: stubModelModeAgent{
+			model: "gpt-5.4",
+			mode:  "default",
+		},
+		workDir: "/repo/current",
+		details: &SessionDetails{
+			ModelContextWindow:  200,
+			LastTurnTotalTokens: 50,
+		},
+	}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+
+	msg := &Message{
+		SessionKey: "test:ch1:user1",
+		Platform:   "test",
+		UserID:     "user1",
+		ReplyCtx:   "ctx",
+		Content:    "/details",
+	}
+	session := e.sessions.GetOrCreateActive(msg.SessionKey)
+	session.SetAgentSessionID("thread-42", "codex")
+
+	if !e.handleCommand(p, msg, msg.Content) {
+		t.Fatal("handleCommand(/details) = false, want true")
+	}
+	if len(p.sent) == 0 {
+		t.Fatal("expected /details to produce a reply")
+	}
+
+	got := p.sent[0]
+	if strings.Contains(got, "Official Context %:") {
+		t.Fatalf("details output should not include estimated context percentage: %s", got)
+	}
+	if !strings.Contains(got, "Effective Context Window: 200") {
+		t.Fatalf("details output missing effective context window label: %s", got)
+	}
+}
+
+func TestCmdDetails_DoesNotShowUsageBlock(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubDetailsAgent{
+		stubModelModeAgent: stubModelModeAgent{
+			model:           "gpt-5.4",
+			mode:            "default",
+			reasoningEffort: "medium",
+		},
+		workDir: "/repo/current",
+		report: &UsageReport{
+			Email: "dev@example.com",
+			Plan:  "team",
+			Buckets: []UsageBucket{
+				{
+					Name:         "Rate limit",
+					Allowed:      true,
+					LimitReached: false,
+				},
+			},
+		},
+	}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+
+	msg := &Message{
+		SessionKey: "test:ch1:user1",
+		Platform:   "test",
+		UserID:     "user1",
+		ReplyCtx:   "ctx",
+		Content:    "/details",
+	}
+	session := e.sessions.GetOrCreateActive(msg.SessionKey)
+	session.SetAgentSessionID("thread-42", "codex")
+
+	if !e.handleCommand(p, msg, msg.Content) {
+		t.Fatal("handleCommand(/details) = false, want true")
+	}
+	if len(p.sent) == 0 {
+		t.Fatal("expected /details to produce a reply")
+	}
+
+	got := p.sent[0]
+	if strings.Contains(got, "Usage Buckets") {
+		t.Fatalf("details output should not include usage block: %s", got)
+	}
+	if agent.usageCalls != 0 {
+		t.Fatalf("GetUsage called %d times, want 0", agent.usageCalls)
+	}
+}
+
+func TestCmdDetails_UsesProjectStatePlanReturnModeFallback(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubDetailsAgent{
+		stubModelModeAgent: stubModelModeAgent{
+			model: "gpt-5.4",
+			mode:  "plan",
+		},
+		workDir: "/repo/current",
+	}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+
+	statePath := filepath.Join(t.TempDir(), "projects", "test.state.json")
+	store := NewProjectStateStore(statePath)
+	store.SetPlanReturnMode("test:ch1:user1", "yolo")
+	store.Save()
+	e.SetProjectStateStore(store)
+
+	msg := &Message{
+		SessionKey: "test:ch1:user1",
+		Platform:   "test",
+		UserID:     "user1",
+		ReplyCtx:   "ctx",
+		Content:    "/details",
+	}
+
+	if !e.handleCommand(p, msg, msg.Content) {
+		t.Fatal("handleCommand(/details) = false, want true")
+	}
+	if len(p.sent) == 0 {
+		t.Fatal("expected /details to produce a reply")
+	}
+
+	got := p.sent[0]
+	if !strings.Contains(got, "Plan Return Mode: yolo") {
+		t.Fatalf("details output missing project-state plan return mode: %s", got)
+	}
+}
+
+func TestCmdDetails_UsesCardOnCardPlatform(t *testing.T) {
+	p := &stubCardPlatform{stubPlatformEngine: stubPlatformEngine{n: "feishu"}}
+	agent := &stubDetailsAgent{
+		stubModelModeAgent: stubModelModeAgent{
+			model:           "gpt-5.4",
+			mode:            "default",
+			reasoningEffort: "medium",
+		},
+		workDir: "/repo/current",
+		details: &SessionDetails{
+			Originator:        "cc-connect",
+			Source:            "cli",
+			Cwd:               "/repo/current",
+			Model:             "gpt-5.4",
+			CollaborationMode: "default",
+			ApprovalPolicy:    "never",
+			SandboxMode:       "workspace-write",
+		},
+	}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	msg := &Message{
+		SessionKey: "feishu:chat1:user1",
+		Platform:   "feishu",
+		UserID:     "user1",
+		ReplyCtx:   "ctx",
+		Content:    "/details",
+	}
+
+	e.handleCommand(p, msg, msg.Content)
+
+	if len(p.repliedCards) == 0 && len(p.sentCards) == 0 {
+		t.Fatal("expected /details to produce a card")
+	}
+}
+
+func TestCmdDefault_UsesProjectStatePlanReturnModeFallback(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubModelModeAgent{mode: "plan"}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+
+	statePath := filepath.Join(t.TempDir(), "projects", "test.state.json")
+	store := NewProjectStateStore(statePath)
+	store.SetPlanReturnMode("test:user1", "full-auto")
+	store.Save()
+	e.SetProjectStateStore(store)
+
+	msg := &Message{SessionKey: "test:user1", ReplyCtx: "ctx"}
+	e.cmdDefault(p, msg)
+
+	if got := agent.GetMode(); got != "full-auto" {
+		t.Fatalf("agent mode after /default restore = %q, want full-auto", got)
+	}
+	if got := NewProjectStateStore(statePath).PlanReturnMode("test:user1"); got != "" {
+		t.Fatalf("PlanReturnMode() after restore = %q, want empty", got)
+	}
+}
+
+func TestGetAllCommands_UsesDetailsDescription(t *testing.T) {
+	e := NewEngine("test", &stubAgent{}, []Platform{&stubPlatformEngine{n: "plain"}}, "", LangEnglish)
+
+	commands := e.GetAllCommands()
+	for _, cmd := range commands {
+		if cmd.Command != "details" {
+			continue
+		}
+		if cmd.Description == "details" {
+			t.Fatalf("details command description fell back to raw key: %+v", cmd)
+		}
+		if !strings.Contains(cmd.Description, "runtime") {
+			t.Fatalf("details command description = %q, want runtime-oriented help text", cmd.Description)
+		}
+		return
+	}
+	t.Fatal("details command not found in GetAllCommands output")
+}
+
+func TestGetAllCommands_ExposesStatusCommand(t *testing.T) {
+	e := NewEngine("test", &stubAgent{}, []Platform{&stubPlatformEngine{n: "plain"}}, "", LangEnglish)
+
+	for _, cmd := range e.GetAllCommands() {
+		if cmd.Command == "status" {
+			if cmd.Description == "" || cmd.Description == "status" {
+				t.Fatalf("status command has unexpected description: %+v", cmd)
+			}
+			return
+		}
+	}
+	t.Fatal("status command not found in GetAllCommands output")
 }
 
 func TestCmdWhoami_CardPlatform(t *testing.T) {

@@ -137,3 +137,22 @@ func TestReadOAuthTokens_InvalidJSON(t *testing.T) {
 		t.Fatalf("err = %v, want parse error", err)
 	}
 }
+
+func TestGetUsage_MissingOAuthTokensReportsLoginStatus(t *testing.T) {
+	agent := &Agent{}
+
+	prev := lookupCodexLoginStatus
+	lookupCodexLoginStatus = func(context.Context) (string, error) {
+		return "Not logged in", nil
+	}
+	t.Cleanup(func() {
+		lookupCodexLoginStatus = prev
+	})
+
+	t.Setenv("CODEX_HOME", t.TempDir())
+
+	_, err := agent.GetUsage(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "not logged in") {
+		t.Fatalf("err = %v, want login status context", err)
+	}
+}

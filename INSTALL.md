@@ -166,7 +166,8 @@ mode = "default"
 # allowed_tools = ["Read", "Grep", "Glob"]  # optional: pre-approve specific tools
 
 # --- Codex mode options ---
-# "suggest" (default), "auto-edit", "full-auto", "yolo"
+# "default", "plan", "auto-edit", "full-auto", "yolo"
+# "default"/"plan" use `codex app-server`; the others use `codex exec`
 # model = "o3"  # optional: specify model
 
 # --- Qoder CLI mode options ---

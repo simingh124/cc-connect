@@ -1942,7 +1942,13 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 	if connectedOnce != nil {
 		once = connectedOnce
 	}
-	if consumeFirstUserContinueBridge {
+	forceFresh := session.ConsumeForceFreshNextTurn()
+	if forceFresh {
+		startSessionID = ""
+		once.Store(true)
+		sessions.Save()
+	}
+	if consumeFirstUserContinueBridge && !forceFresh {
 		if connectedOnce != nil && startSessionID != "" {
 			once.Store(true)
 		} else if !once.Swap(true) {
@@ -1969,6 +1975,10 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 			}
 		}
 		if err != nil {
+			if forceFresh {
+				session.MarkForceFreshNextTurn()
+				sessions.Save()
+			}
 			slog.Error("failed to start interactive session", "error", err, "elapsed", startElapsed)
 			state = &interactiveState{platform: p, replyCtx: replyCtx, quiet: quietMode}
 			e.interactiveStates[sessionKey] = state
@@ -2704,6 +2714,8 @@ var builtinCommands = []struct {
 	{[]string{"model"}, "model"},
 	{[]string{"reasoning", "effort"}, "reasoning"},
 	{[]string{"mode"}, "mode"},
+	{[]string{"plan"}, "plan"},
+	{[]string{"default"}, "default"},
 	{[]string{"lang"}, "lang"},
 	{[]string{"quiet"}, "quiet"},
 	{[]string{"provider"}, "provider"},
@@ -2870,6 +2882,10 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdReasoning(p, msg, args)
 	case "mode":
 		e.cmdMode(p, msg, args)
+	case "plan":
+		e.cmdPlan(p, msg)
+	case "default":
+		e.cmdDefault(p, msg)
 	case "lang":
 		e.cmdLang(p, msg, args)
 	case "quiet":
@@ -3192,8 +3208,7 @@ func (e *Engine) cmdNew(p Platform, msg *Message, args []string) {
 
 	// Clear old session's agent session ID so it cannot be resumed
 	s := sessions.GetOrCreateActive(msg.SessionKey)
-	s.SetAgentSessionID("", "")
-	s.ClearHistory()
+	e.markSessionFreshStart(s)
 	sessions.Save()
 
 	name := ""
@@ -3201,6 +3216,8 @@ func (e *Engine) cmdNew(p Platform, msg *Message, args []string) {
 		name = strings.Join(args, " ")
 	}
 	s = sessions.NewSession(msg.SessionKey, name)
+	s.MarkForceFreshNextTurn()
+	sessions.Save()
 	if name != "" {
 		e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgNewSessionCreatedName), name))
 	} else {
@@ -3504,8 +3521,7 @@ func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey,
 			e.cleanupInteractiveState(interactiveKey)
 
 			s := sessions.GetOrCreateActive(sessionKey)
-			s.SetAgentSessionID("", "")
-			s.ClearHistory()
+			e.markSessionFreshStart(s)
 			sessions.Save()
 
 			if e.projectState != nil {
@@ -3564,8 +3580,7 @@ func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey,
 	e.cleanupInteractiveState(interactiveKey)
 
 	s := sessions.GetOrCreateActive(sessionKey)
-	s.SetAgentSessionID("", "")
-	s.ClearHistory()
+	e.markSessionFreshStart(s)
 	sessions.Save()
 
 	if e.dirHistory != nil {
@@ -5285,8 +5300,7 @@ func (e *Engine) cmdModel(p Platform, msg *Message, args []string) {
 	e.cleanupInteractiveState(e.interactiveKeyForSessionKey(msg.SessionKey))
 
 	s := e.sessions.GetOrCreateActive(msg.SessionKey)
-	s.SetAgentSessionID("", "")
-	s.ClearHistory()
+	e.markSessionFreshStart(s)
 	e.sessions.Save()
 
 	e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgModelChanged, target))
@@ -5442,8 +5456,7 @@ func (e *Engine) cmdReasoning(p Platform, msg *Message, args []string) {
 	e.cleanupInteractiveState(e.interactiveKeyForSessionKey(msg.SessionKey))
 
 	s := e.sessions.GetOrCreateActive(msg.SessionKey)
-	s.SetAgentSessionID("", "")
-	s.ClearHistory()
+	e.markSessionFreshStart(s)
 	e.sessions.Save()
 
 	e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgReasoningChanged, target))
@@ -5503,19 +5516,25 @@ func (e *Engine) cmdMode(p Platform, msg *Message, args []string) {
 	}
 
 	target := strings.ToLower(args[0])
-	switcher.SetMode(target)
-	newMode := switcher.GetMode()
-	appliedLive := e.applyLiveModeChange(msg.SessionKey, newMode)
+	newMode, appliedLive := e.applyModeSelection(msg.SessionKey, switcher, target)
+	reply := fmt.Sprintf(e.i18n.T(MsgModeChanged), e.permissionModeDisplayName(switcher, newMode))
+	if appliedLive {
+		reply += "\n\n(Current session updated immediately.)"
+	}
 
 	if !appliedLive {
 		e.cleanupInteractiveState(e.interactiveKeyForSessionKey(msg.SessionKey))
+		e.resetSessionForModeChange(msg.SessionKey)
 	}
+	e.reply(p, msg.ReplyCtx, reply)
+}
 
+func (e *Engine) permissionModeDisplayName(switcher ModeSwitcher, mode string) string {
 	modes := switcher.PermissionModes()
-	displayName := newMode
+	displayName := mode
 	zhLike := e.i18n.IsZhLike()
 	for _, m := range modes {
-		if m.Key == newMode {
+		if m.Key == mode {
 			if zhLike {
 				displayName = m.NameZh
 			} else {
@@ -5524,7 +5543,122 @@ func (e *Engine) cmdMode(p Platform, msg *Message, args []string) {
 			break
 		}
 	}
-	reply := fmt.Sprintf(e.i18n.T(MsgModeChanged), displayName)
+	return displayName
+}
+
+func (e *Engine) applyModeSelection(sessionKey string, switcher ModeSwitcher, target string) (string, bool) {
+	currentMode := strings.ToLower(strings.TrimSpace(switcher.GetMode()))
+	target = strings.ToLower(strings.TrimSpace(target))
+	e.trackPlanReturnMode(sessionKey, currentMode, target)
+
+	switcher.SetMode(target)
+	newMode := strings.ToLower(strings.TrimSpace(switcher.GetMode()))
+	if newMode != "plan" {
+		e.clearPlanReturnMode(sessionKey)
+	}
+	appliedLive := e.applyLiveModeChange(sessionKey, newMode)
+	return newMode, appliedLive
+}
+
+func (e *Engine) trackPlanReturnMode(sessionKey, currentMode, target string) {
+	if target != "plan" || currentMode == "" || currentMode == "plan" {
+		return
+	}
+	s := e.sessions.GetOrCreateActive(sessionKey)
+	sessionChanged := false
+	if s.GetPlanReturnMode() != currentMode {
+		s.SetPlanReturnMode(currentMode)
+		sessionChanged = true
+	}
+	stateChanged := false
+	if e.projectState != nil {
+		stateChanged = e.projectState.SetPlanReturnMode(sessionKey, currentMode)
+	}
+	if sessionChanged {
+		e.sessions.Save()
+	}
+	if stateChanged {
+		e.projectState.Save()
+	}
+}
+
+func (e *Engine) clearPlanReturnMode(sessionKey string) {
+	s := e.sessions.GetOrCreateActive(sessionKey)
+	sessionChanged := s.ClearPlanReturnMode()
+	stateChanged := false
+	if e.projectState != nil {
+		stateChanged = e.projectState.ClearPlanReturnMode(sessionKey)
+	}
+	if sessionChanged {
+		e.sessions.Save()
+	}
+	if stateChanged {
+		e.projectState.Save()
+	}
+}
+
+func (e *Engine) currentPlanReturnMode(sessionKey string) string {
+	if mode := strings.ToLower(strings.TrimSpace(e.sessions.GetOrCreateActive(sessionKey).GetPlanReturnMode())); mode != "" {
+		return mode
+	}
+	if e.projectState != nil {
+		return strings.ToLower(strings.TrimSpace(e.projectState.PlanReturnMode(sessionKey)))
+	}
+	return ""
+}
+
+func (e *Engine) detailsPlanReturnMode(sessionKey, currentMode string) string {
+	if mode := strings.ToLower(strings.TrimSpace(e.sessions.GetOrCreateActive(sessionKey).GetPlanReturnMode())); mode != "" {
+		return mode
+	}
+	if strings.ToLower(strings.TrimSpace(currentMode)) != "plan" || e.projectState == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(e.projectState.PlanReturnMode(sessionKey)))
+}
+
+func (e *Engine) markSessionFreshStart(s *Session) {
+	s.SetAgentSessionID("", "")
+	s.ClearHistory()
+	s.MarkForceFreshNextTurn()
+}
+
+func (e *Engine) resetSessionForModeChange(sessionKey string) {
+	s := e.sessions.GetOrCreateActive(sessionKey)
+	e.markSessionFreshStart(s)
+	e.sessions.Save()
+}
+
+func (e *Engine) cmdPlan(p Platform, msg *Message) {
+	e.cmdMode(p, msg, []string{"plan"})
+}
+
+func (e *Engine) cmdDefault(p Platform, msg *Message) {
+	switcher, ok := e.agent.(ModeSwitcher)
+	if !ok {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgModeNotSupported))
+		return
+	}
+
+	currentMode := strings.ToLower(strings.TrimSpace(switcher.GetMode()))
+	currentDisplay := e.permissionModeDisplayName(switcher, currentMode)
+	if currentMode != "plan" {
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgDefaultNoop, currentDisplay))
+		return
+	}
+
+	restoreMode := e.currentPlanReturnMode(msg.SessionKey)
+	if restoreMode == "" || restoreMode == "plan" {
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgDefaultNoPreviousMode, currentDisplay))
+		return
+	}
+
+	newMode, appliedLive := e.applyModeSelection(msg.SessionKey, switcher, restoreMode)
+	reply := fmt.Sprintf(e.i18n.T(MsgDefaultRestored), e.permissionModeDisplayName(switcher, newMode))
+	if !appliedLive {
+		e.cleanupInteractiveState(e.interactiveKeyForSessionKey(msg.SessionKey))
+		e.resetSessionForModeChange(msg.SessionKey)
+	}
 	if appliedLive {
 		reply += "\n\n(Current session updated immediately.)"
 	}
@@ -5544,16 +5678,6 @@ func (e *Engine) applyLiveModeChange(sessionKey, mode string) bool {
 		return false
 	}
 	return switcher.SetLiveMode(mode)
-}
-
-func (e *Engine) detailsPlanReturnMode(sessionKey, currentMode string) string {
-	if mode := strings.ToLower(strings.TrimSpace(e.sessions.GetOrCreateActive(sessionKey).GetPlanReturnMode())); mode != "" {
-		return mode
-	}
-	if strings.ToLower(strings.TrimSpace(currentMode)) != "plan" || e.projectState == nil {
-		return ""
-	}
-	return strings.ToLower(strings.TrimSpace(e.projectState.PlanReturnMode(sessionKey)))
 }
 
 func (e *Engine) cmdQuiet(p Platform, msg *Message, args []string) {
@@ -6592,8 +6716,7 @@ func (e *Engine) executeCardAction(cmd, args, sessionKey string) {
 		interactiveKey := e.interactiveKeyForSessionKey(sessionKey)
 		e.cleanupInteractiveState(interactiveKey)
 		s := e.sessions.GetOrCreateActive(sessionKey)
-		s.SetAgentSessionID("", "")
-		s.ClearHistory()
+		e.markSessionFreshStart(s)
 		e.sessions.Save()
 
 	case "/reasoning":
@@ -6615,8 +6738,7 @@ func (e *Engine) executeCardAction(cmd, args, sessionKey string) {
 				interactiveKey := e.interactiveKeyForSessionKey(sessionKey)
 				e.cleanupInteractiveState(interactiveKey)
 				s := e.sessions.GetOrCreateActive(sessionKey)
-				s.SetAgentSessionID("", "")
-				s.ClearHistory()
+				e.markSessionFreshStart(s)
 				e.sessions.Save()
 				return
 			}
@@ -6630,18 +6752,16 @@ func (e *Engine) executeCardAction(cmd, args, sessionKey string) {
 		if !ok {
 			return
 		}
-		newMode := strings.ToLower(args)
-		switcher.SetMode(newMode)
+		_, appliedLive := e.applyModeSelection(sessionKey, switcher, args)
 		interactiveKey := e.interactiveKeyForSessionKey(sessionKey)
-		if e.applyLiveModeChange(sessionKey, switcher.GetMode()) {
+		if appliedLive {
 			e.cleanupInteractiveState(interactiveKey)
 			return
 		}
 		e.cleanupInteractiveState(interactiveKey)
 		// Mode change requires a new session to take effect
 		s := e.sessions.GetOrCreateActive(sessionKey)
-		s.SetAgentSessionID("", "")
-		s.ClearHistory()
+		e.markSessionFreshStart(s)
 		e.sessions.Save()
 
 	case "/lang":
@@ -6688,7 +6808,11 @@ func (e *Engine) executeCardAction(cmd, args, sessionKey string) {
 		interactiveKey := e.interactiveKeyForSessionKey(sessionKey)
 		_, sessions := e.sessionContextForKey(sessionKey)
 		e.cleanupInteractiveState(interactiveKey)
-		sessions.NewSession(sessionKey, "")
+		current := sessions.GetOrCreateActive(sessionKey)
+		e.markSessionFreshStart(current)
+		s := sessions.NewSession(sessionKey, "")
+		s.MarkForceFreshNextTurn()
+		sessions.Save()
 
 	case "/delete-mode":
 		e.executeDeleteModeAction(sessionKey, args)
