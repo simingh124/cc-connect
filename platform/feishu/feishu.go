@@ -104,6 +104,8 @@ type replyContext struct {
 	sessionKey string
 }
 
+const defaultDedupWindow = 24 * time.Hour
+
 type Platform struct {
 	platformName          string
 	domain                string
@@ -184,6 +186,7 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 		callbackPath = "/feishu/webhook"
 	}
 	encryptKey, _ := opts["encrypt_key"].(string)
+	dedupWindow := parseDedupWindowSeconds(opts["dedup_window_secs"], defaultWindowForPlatform(name))
 
 	var clientOpts []lark.ClientOptionFunc
 	if domain != lark.FeishuBaseUrl {
@@ -203,6 +206,7 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 		threadIsolation:       threadIsolation,
 		noReplyToTrigger:      noReplyToTrigger,
 		client:                lark.NewClient(appID, appSecret, clientOpts...),
+		dedup:                 core.NewMessageDedup(dedupWindow),
 		port:                  port,
 		callbackPath:          callbackPath,
 		encryptKey:            encryptKey,
@@ -217,6 +221,29 @@ func newPlatform(name, domain string, opts map[string]any) (core.Platform, error
 }
 
 func (p *Platform) Name() string { return p.platformName }
+
+func defaultWindowForPlatform(name string) time.Duration {
+	if name == "feishu" {
+		return defaultDedupWindow
+	}
+	return core.DefaultDedupWindow
+}
+
+func parseDedupWindowSeconds(v any, defaultWindow time.Duration) time.Duration {
+	var secs int
+	switch x := v.(type) {
+	case int:
+		secs = x
+	case int64:
+		secs = int(x)
+	case float64:
+		secs = int(x)
+	}
+	if secs <= 0 {
+		return defaultWindow
+	}
+	return time.Duration(secs) * time.Second
+}
 
 func (p *Platform) tag() string { return p.platformName }
 

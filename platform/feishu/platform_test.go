@@ -37,6 +37,43 @@ func TestNew_CanDisableInteractiveCards(t *testing.T) {
 	}
 }
 
+func TestNew_FeishuDefaultDedupWindow(t *testing.T) {
+	pAny, err := New(map[string]any{"app_id": "cli_xxx", "app_secret": "secret"})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ip, ok := pAny.(*interactivePlatform)
+	if !ok {
+		t.Fatalf("platform type = %T, want *interactivePlatform", pAny)
+	}
+
+	if got := ip.dedup.Window(); got != defaultDedupWindow {
+		t.Fatalf("dedup window = %v, want %v", got, defaultDedupWindow)
+	}
+	if ip.dedup.Window() <= core.DefaultDedupWindow {
+		t.Fatalf("dedup window = %v, want greater than core default %v", ip.dedup.Window(), core.DefaultDedupWindow)
+	}
+}
+
+func TestNew_FeishuDedupWindowOverride(t *testing.T) {
+	pAny, err := New(map[string]any{
+		"app_id":            "cli_xxx",
+		"app_secret":        "secret",
+		"dedup_window_secs": 1234,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ip, ok := pAny.(*interactivePlatform)
+	if !ok {
+		t.Fatalf("platform type = %T, want *interactivePlatform", pAny)
+	}
+
+	if got := ip.dedup.Window(); got != 1234*time.Second {
+		t.Fatalf("dedup window = %v, want %v", got, 1234*time.Second)
+	}
+}
+
 func TestNew_DisabledInteractiveCardsDoesNotStartPreviewCard(t *testing.T) {
 	pAny, err := New(map[string]any{"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": false})
 	if err != nil {

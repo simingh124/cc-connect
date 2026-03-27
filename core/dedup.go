@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const dedupTTL = 60 * time.Second
+const DefaultDedupWindow = 60 * time.Second
 
 // StartTime is set once at process startup.
 // Platforms use it to discard messages created before the current process started,
@@ -15,8 +15,28 @@ var StartTime = time.Now()
 // MessageDedup tracks recently seen message IDs to prevent duplicate processing.
 // Safe for concurrent use.
 type MessageDedup struct {
-	mu   sync.Mutex
-	seen map[string]time.Time
+	mu     sync.Mutex
+	seen   map[string]time.Time
+	window time.Duration
+	now    func() time.Time
+}
+
+// NewMessageDedup creates a deduplicator with the provided window.
+// Non-positive durations fall back to DefaultDedupWindow.
+func NewMessageDedup(window time.Duration) MessageDedup {
+	return MessageDedup{window: normalizeDedupWindow(window)}
+}
+
+// Window returns the effective dedup window in use.
+func (d *MessageDedup) Window() time.Duration {
+	return normalizeDedupWindow(d.window)
+}
+
+func normalizeDedupWindow(window time.Duration) time.Duration {
+	if window <= 0 {
+		return DefaultDedupWindow
+	}
+	return window
 }
 
 // IsDuplicate returns true if msgID was already seen within the TTL window.
@@ -30,9 +50,14 @@ func (d *MessageDedup) IsDuplicate(msgID string) bool {
 	if d.seen == nil {
 		d.seen = make(map[string]time.Time)
 	}
-	now := time.Now()
+	nowFn := d.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	window := normalizeDedupWindow(d.window)
 	for k, t := range d.seen {
-		if now.Sub(t) > dedupTTL {
+		if now.Sub(t) > window {
 			delete(d.seen, k)
 		}
 	}

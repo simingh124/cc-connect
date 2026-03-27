@@ -647,6 +647,8 @@ app_secret = "your-feishu-app-secret"
 #                           # 设为 true 时，群聊按飞书话题/根消息隔离会话（一个 thread/root 对应一个 Agent 会话）
 # reply_to_trigger = true   # Default: bot uses “reply to message” API (quotes the user’s message). Set false to post plain chat messages instead.
 #                           # 默认 true：用「回复消息」API（引用用户消息）。设为 false 则在会话里发普通消息、不引用触发消息。
+# dedup_window_secs = 86400 # Optional: dedup repeated message_ids for this many seconds; Feishu default is 86400 (24h) to absorb delayed WS replays
+#                           # 可选：在指定秒数内对重复 message_id 去重；飞书默认 86400（24 小时），用于吸收 WebSocket 延迟重放
 
 # Lark (International Version) / Lark 国际版
 # Lark uses Webhook mode instead of WebSocket long-connection.
