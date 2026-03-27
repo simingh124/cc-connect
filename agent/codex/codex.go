@@ -314,6 +314,10 @@ func (a *Agent) GetSessionHistory(_ context.Context, sessionID string, limit int
 	return getSessionHistory(sessionID, limit)
 }
 
+func (a *Agent) GetSessionDetails(_ context.Context, sessionID string) (*core.SessionDetails, error) {
+	return getSessionDetails(sessionID)
+}
+
 func (a *Agent) DeleteSession(_ context.Context, sessionID string) error {
 	path := findSessionFile(sessionID)
 	if path == "" {

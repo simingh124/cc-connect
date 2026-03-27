@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -264,6 +265,132 @@ func getSessionHistory(sessionID string, limit int) ([]core.HistoryEntry, error)
 	return entries, nil
 }
 
+func getSessionDetails(sessionID string) (*core.SessionDetails, error) {
+	path := findSessionFile(sessionID)
+	if path == "" {
+		return nil, fmt.Errorf("session file not found for %s", sessionID)
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	details := &core.SessionDetails{SessionID: sessionID}
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 256*1024), 512*1024)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			continue
+		}
+		if pct, ok := parseOfficialCtxPercent(line); ok {
+			details.OfficialContextPct = pct
+			details.HasOfficialContext = true
+		}
+
+		var entry struct {
+			Type    string          `json:"type"`
+			Payload json.RawMessage `json:"payload"`
+		}
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			continue
+		}
+
+		switch entry.Type {
+		case "session_meta":
+			var meta struct {
+				ID         string `json:"id"`
+				Cwd        string `json:"cwd"`
+				Originator string `json:"originator"`
+				Source     string `json:"source"`
+			}
+			if json.Unmarshal(entry.Payload, &meta) == nil {
+				if meta.ID != "" {
+					details.SessionID = meta.ID
+				}
+				if meta.Cwd != "" {
+					details.Cwd = meta.Cwd
+				}
+				if meta.Originator != "" {
+					details.Originator = meta.Originator
+				}
+				if meta.Source != "" {
+					details.Source = meta.Source
+				}
+			}
+
+		case "turn_context":
+			var ctx struct {
+				Cwd            string `json:"cwd"`
+				Model          string `json:"model"`
+				Effort         string `json:"effort"`
+				ApprovalPolicy string `json:"approval_policy"`
+				SandboxPolicy  struct {
+					Type string `json:"type"`
+				} `json:"sandbox_policy"`
+				CollaborationMode struct {
+					Mode string `json:"mode"`
+				} `json:"collaboration_mode"`
+			}
+			if json.Unmarshal(entry.Payload, &ctx) == nil {
+				if ctx.Cwd != "" {
+					details.Cwd = ctx.Cwd
+				}
+				if ctx.Model != "" {
+					details.Model = ctx.Model
+				}
+				if ctx.Effort != "" {
+					details.ReasoningEffort = ctx.Effort
+				}
+				if ctx.ApprovalPolicy != "" {
+					details.ApprovalPolicy = ctx.ApprovalPolicy
+				}
+				if ctx.SandboxPolicy.Type != "" {
+					details.SandboxMode = ctx.SandboxPolicy.Type
+				}
+				if ctx.CollaborationMode.Mode != "" {
+					details.CollaborationMode = ctx.CollaborationMode.Mode
+				}
+			}
+
+		case "event_msg":
+			var payload struct {
+				Type               string `json:"type"`
+				ModelContextWindow int    `json:"model_context_window"`
+				Info               struct {
+					ModelContextWindow int `json:"model_context_window"`
+					LastTokenUsage     struct {
+						TotalTokens int `json:"total_tokens"`
+					} `json:"last_token_usage"`
+				} `json:"info"`
+			}
+			if json.Unmarshal(entry.Payload, &payload) != nil {
+				continue
+			}
+			if payload.Type == "task_started" && payload.ModelContextWindow > 0 {
+				details.ModelContextWindow = payload.ModelContextWindow
+			}
+			if payload.Type == "token_count" {
+				if payload.Info.ModelContextWindow > 0 {
+					details.ModelContextWindow = payload.Info.ModelContextWindow
+				}
+				if payload.Info.LastTokenUsage.TotalTokens > 0 {
+					details.LastTurnTotalTokens = payload.Info.LastTokenUsage.TotalTokens
+				}
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return details, nil
+}
+
 // patchSessionSource rewrites the session_meta line in a Codex JSONL transcript
 // so that source="cli" and originator="codex_cli_rs", making the session visible
 // in the interactive `codex` terminal.
@@ -319,4 +446,24 @@ func isUserPrompt(text string) bool {
 		return false
 	}
 	return true
+}
+
+func parseOfficialCtxPercent(text string) (int, bool) {
+	idx := strings.LastIndex(text, "[ctx: ~")
+	if idx < 0 {
+		return 0, false
+	}
+	start := idx + len("[ctx: ~")
+	end := start
+	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+		end++
+	}
+	if end == start || end >= len(text) || text[end] != '%' {
+		return 0, false
+	}
+	pct, err := strconv.Atoi(text[start:end])
+	if err != nil {
+		return 0, false
+	}
+	return pct, true
 }

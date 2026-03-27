@@ -243,6 +243,30 @@ type HistoryProvider interface {
 	GetSessionHistory(ctx context.Context, sessionID string, limit int) ([]HistoryEntry, error)
 }
 
+// SessionDetailsProvider is an optional interface for agents that can inspect
+// backend transcript metadata for a specific session.
+type SessionDetailsProvider interface {
+	GetSessionDetails(ctx context.Context, sessionID string) (*SessionDetails, error)
+}
+
+// SessionDetails holds provider-specific transcript metadata in a provider-
+// neutral shape for commands such as /details.
+type SessionDetails struct {
+	SessionID           string
+	Originator          string
+	Source              string
+	Cwd                 string
+	Model               string
+	ReasoningEffort     string
+	CollaborationMode   string
+	ApprovalPolicy      string
+	SandboxMode         string
+	ModelContextWindow  int
+	LastTurnTotalTokens int
+	OfficialContextPct  int
+	HasOfficialContext  bool
+}
+
 // ProviderConfig holds API provider settings for an agent.
 type ProviderConfig struct {
 	Name     string

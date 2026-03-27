@@ -20,6 +20,8 @@ type Session struct {
 	Name           string         `json:"name"`
 	AgentSessionID string         `json:"agent_session_id"`
 	AgentType      string         `json:"agent_type,omitempty"`
+	PlanReturnMode string         `json:"plan_return_mode,omitempty"`
+	ForceFreshNext bool           `json:"force_fresh_next_turn,omitempty"`
 	History        []HistoryEntry `json:"history"`
 	CreatedAt      time.Time      `json:"created_at"`
 	UpdatedAt      time.Time      `json:"updated_at"`
@@ -79,6 +81,59 @@ func (s *Session) GetName() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.Name
+}
+
+// GetPlanReturnMode atomically reads the mode to restore when exiting plan mode.
+func (s *Session) GetPlanReturnMode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.PlanReturnMode
+}
+
+// SetPlanReturnMode stores the mode to restore when exiting plan mode.
+func (s *Session) SetPlanReturnMode(mode string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.PlanReturnMode = mode
+}
+
+// ClearPlanReturnMode removes the stored restore target for plan mode and
+// reports whether a value was actually cleared.
+func (s *Session) ClearPlanReturnMode() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.PlanReturnMode == "" {
+		return false
+	}
+	s.PlanReturnMode = ""
+	return true
+}
+
+// MarkForceFreshNextTurn ensures the next interactive turn starts a brand-new
+// agent-side session instead of resuming or using the one-time continue bridge.
+func (s *Session) MarkForceFreshNextTurn() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ForceFreshNext = true
+}
+
+// ShouldForceFreshNextTurn reports whether the next interactive turn must
+// start a fresh agent-side session.
+func (s *Session) ShouldForceFreshNextTurn() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ForceFreshNext
+}
+
+// ConsumeForceFreshNextTurn clears and reports the pending fresh-session mark.
+func (s *Session) ConsumeForceFreshNextTurn() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ForceFreshNext {
+		return false
+	}
+	s.ForceFreshNext = false
+	return true
 }
 
 // SetAgentSessionID atomically sets the agent session ID and agent type.
@@ -452,6 +507,8 @@ func (sm *SessionManager) saveLocked() {
 			Name:           s.Name,
 			AgentSessionID: agentSID,
 			AgentType:      s.AgentType,
+			PlanReturnMode: s.PlanReturnMode,
+			ForceFreshNext: s.ForceFreshNext,
 			History:        append([]HistoryEntry(nil), s.History...),
 			CreatedAt:      s.CreatedAt,
 			UpdatedAt:      s.UpdatedAt,

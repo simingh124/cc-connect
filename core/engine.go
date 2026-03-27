@@ -2697,6 +2697,7 @@ var builtinCommands = []struct {
 	{[]string{"name", "rename"}, "name"},
 	{[]string{"current"}, "current"},
 	{[]string{"status"}, "status"},
+	{[]string{"details", "detail"}, "details"},
 	{[]string{"usage", "quota"}, "usage"},
 	{[]string{"history"}, "history"},
 	{[]string{"allow"}, "allow"},
@@ -2855,6 +2856,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdCurrent(p, msg)
 	case "status":
 		e.cmdStatus(p, msg)
+	case "details":
+		e.cmdDetails(p, msg)
 	case "usage":
 		e.cmdUsage(p, msg)
 	case "history":
@@ -3899,6 +3902,108 @@ func (e *Engine) cmdStatus(p Platform, msg *Message) {
 	e.replyWithCard(p, msg.ReplyCtx, e.renderStatusCard(msg.SessionKey, msg.UserID))
 }
 
+func (e *Engine) cmdDetails(p Platform, msg *Message) {
+	if !supportsCards(p) {
+		e.reply(p, msg.ReplyCtx, e.buildDetailsReport(msg.SessionKey))
+		return
+	}
+	e.replyWithCard(p, msg.ReplyCtx, e.renderDetailsCard(msg.SessionKey))
+}
+
+func (e *Engine) buildDetailsReport(sessionKey string) string {
+	lang := e.i18n.CurrentLang()
+	na := detailsNA(lang)
+	agent, sessions := e.sessionContextForKey(sessionKey)
+	session := sessions.GetOrCreateActive(sessionKey)
+
+	mode := na
+	if ms, ok := agent.(ModeSwitcher); ok {
+		if current := strings.TrimSpace(ms.GetMode()); current != "" {
+			mode = current
+		}
+	}
+	model := na
+	if ms, ok := agent.(ModelSwitcher); ok {
+		if current := strings.TrimSpace(ms.GetModel()); current != "" {
+			model = current
+		}
+	}
+	reasoning := na
+	if rs, ok := agent.(ReasoningEffortSwitcher); ok {
+		if current := strings.TrimSpace(rs.GetReasoningEffort()); current != "" {
+			reasoning = current
+		}
+	}
+	workDir := na
+	if ws, ok := agent.(WorkDirSwitcher); ok {
+		if current := strings.TrimSpace(ws.GetWorkDir()); current != "" {
+			workDir = current
+		}
+	}
+
+	agentSID := strings.TrimSpace(session.GetAgentSessionID())
+	sessionName := sessions.GetSessionName(agentSID)
+	if sessionName == "" {
+		sessionName = strings.TrimSpace(session.GetName())
+	}
+	if sessionName == "" {
+		sessionName = na
+	}
+	agentSIDDisplay := agentSID
+	if agentSIDDisplay == "" {
+		agentSIDDisplay = na
+	}
+
+	bindingState := detailsBindingStateLabel(lang, session, agentSID)
+
+	transcriptBlock := detailsTranscriptBlock(lang, na, nil)
+	var transcriptDetails *SessionDetails
+	if provider, ok := agent.(SessionDetailsProvider); ok && agentSID != "" {
+		fetchCtx, cancel := context.WithTimeout(e.ctx, 3*time.Second)
+		details, err := provider.GetSessionDetails(fetchCtx, agentSID)
+		cancel()
+		if err != nil {
+			transcriptBlock = detailsTranscriptBlock(lang, na, nil) + "\n" + detailsErrorLine(lang, err.Error())
+		} else {
+			transcriptDetails = details
+			transcriptBlock = detailsTranscriptBlock(lang, na, details)
+		}
+	}
+	if model == na && transcriptDetails != nil && strings.TrimSpace(transcriptDetails.Model) != "" {
+		model = strings.TrimSpace(transcriptDetails.Model)
+	}
+	if reasoning == na && transcriptDetails != nil && strings.TrimSpace(transcriptDetails.ReasoningEffort) != "" {
+		reasoning = strings.TrimSpace(transcriptDetails.ReasoningEffort)
+	}
+	if workDir == na && transcriptDetails != nil && strings.TrimSpace(transcriptDetails.Cwd) != "" {
+		workDir = strings.TrimSpace(transcriptDetails.Cwd)
+	}
+
+	planReturnMode := e.detailsPlanReturnMode(sessionKey, mode)
+	if planReturnMode == "" {
+		planReturnMode = na
+	}
+
+	runtimeBlock := detailsRuntimeBlock(lang, agent.Name(), mode, model, reasoning, workDir)
+	sessionBlock := detailsSessionBlock(
+		lang,
+		session.ID,
+		sessionName,
+		len(session.GetHistory(0)),
+		bindingState,
+		agentSIDDisplay,
+		planReturnMode,
+	)
+
+	sections := []string{
+		detailsTitle(lang),
+		runtimeBlock,
+		sessionBlock,
+		transcriptBlock,
+	}
+	return strings.Join(sections, "\n\n")
+}
+
 func (e *Engine) cmdUsage(p Platform, msg *Message) {
 	reporter, ok := e.agent.(UsageReporter)
 	if !ok {
@@ -4307,6 +4412,385 @@ func (e *Engine) renderStatusCard(sessionKey string, userID string) *Card {
 		Build()
 }
 
+func (e *Engine) renderDetailsCard(sessionKey string) *Card {
+	detailsText := e.buildDetailsReport(sessionKey)
+	title, body := splitCardTitleBody(detailsText)
+	if title == "" {
+		title = detailsTitle(e.i18n.CurrentLang())
+	}
+	return NewCard().
+		Title(title, "blue").
+		Markdown(body).
+		Buttons(e.cardBackButton()).
+		Build()
+}
+
+func detailsTitle(lang Language) string {
+	switch lang {
+	case LangChinese:
+		return "Details"
+	case LangTraditionalChinese:
+		return "Details"
+	case LangJapanese:
+		return "Details"
+	case LangSpanish:
+		return "Details"
+	default:
+		return "Details"
+	}
+}
+
+func detailsNA(lang Language) string {
+	switch lang {
+	case LangChinese:
+		return "不可用"
+	case LangTraditionalChinese:
+		return "不可用"
+	case LangJapanese:
+		return "利用不可"
+	case LangSpanish:
+		return "No disponible"
+	default:
+		return "N/A"
+	}
+}
+
+func detailsContextUnavailable(lang Language) string {
+	switch lang {
+	case LangChinese:
+		return "暂未获取官方上下文百分比"
+	case LangTraditionalChinese:
+		return "暫未取得官方上下文百分比"
+	case LangJapanese:
+		return "公式のコンテキスト比率はまだ取得されていません"
+	case LangSpanish:
+		return "Aun no hay porcentaje oficial de contexto"
+	default:
+		return "Official context percentage unavailable"
+	}
+}
+
+func detailsEstimatedContext(lang Language, pct int) string {
+	switch lang {
+	case LangChinese:
+		return fmt.Sprintf("~%d%%（估算）", pct)
+	case LangTraditionalChinese:
+		return fmt.Sprintf("~%d%%（估算）", pct)
+	case LangJapanese:
+		return fmt.Sprintf("~%d%%（推定）", pct)
+	case LangSpanish:
+		return fmt.Sprintf("~%d%% (estimado)", pct)
+	default:
+		return fmt.Sprintf("~%d%% (estimated)", pct)
+	}
+}
+
+func detailsEstimatedContextPct(modelContextWindow, lastTurnTokens int) (int, bool) {
+	if modelContextWindow <= 0 || lastTurnTokens <= 0 {
+		return 0, false
+	}
+	pct := int((int64(lastTurnTokens)*100 + int64(modelContextWindow)/2) / int64(modelContextWindow))
+	if pct <= 0 {
+		pct = 1
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	return pct, true
+}
+
+func detailsBoundLabel(lang Language) string {
+	switch lang {
+	case LangChinese:
+		return "已绑定"
+	case LangTraditionalChinese:
+		return "已綁定"
+	case LangJapanese:
+		return "バインド済み"
+	case LangSpanish:
+		return "Vinculado"
+	default:
+		return "Bound"
+	}
+}
+
+func detailsUnboundLabel(lang Language) string {
+	switch lang {
+	case LangChinese:
+		return "未绑定"
+	case LangTraditionalChinese:
+		return "未綁定"
+	case LangJapanese:
+		return "未バインド"
+	case LangSpanish:
+		return "Sin vincular"
+	default:
+		return "Unbound"
+	}
+}
+
+func detailsFreshPendingLabel(lang Language) string {
+	switch lang {
+	case LangChinese:
+		return "下一轮强制 fresh"
+	case LangTraditionalChinese:
+		return "下一輪強制 fresh"
+	case LangJapanese:
+		return "次ターンで強制 fresh"
+	case LangSpanish:
+		return "Fresh forzado en el siguiente turno"
+	default:
+		return "Fresh Next Turn"
+	}
+}
+
+func detailsBindingStateLabel(lang Language, session *Session, agentSID string) string {
+	if session != nil && session.ShouldForceFreshNextTurn() {
+		return detailsFreshPendingLabel(lang)
+	}
+	if strings.TrimSpace(agentSID) != "" {
+		return detailsBoundLabel(lang)
+	}
+	return detailsUnboundLabel(lang)
+}
+
+func detailsRuntimeBlock(lang Language, agentName, mode, model, reasoning, workDir string) string {
+	switch lang {
+	case LangChinese:
+		return fmt.Sprintf("运行态\n- Agent: %s\n- 模式: %s\n- 模型: %s\n- 思考强度: %s\n- 工作目录: %s", agentName, mode, model, reasoning, workDir)
+	case LangTraditionalChinese:
+		return fmt.Sprintf("執行態\n- Agent: %s\n- 模式: %s\n- 模型: %s\n- 思考強度: %s\n- 工作目錄: %s", agentName, mode, model, reasoning, workDir)
+	case LangJapanese:
+		return fmt.Sprintf("実行状態\n- Agent: %s\n- モード: %s\n- モデル: %s\n- 思考強度: %s\n- 作業ディレクトリ: %s", agentName, mode, model, reasoning, workDir)
+	case LangSpanish:
+		return fmt.Sprintf("Estado de ejecucion\n- Agent: %s\n- Modo: %s\n- Modelo: %s\n- Razonamiento: %s\n- Directorio: %s", agentName, mode, model, reasoning, workDir)
+	default:
+		return fmt.Sprintf("Runtime\n- Agent: %s\n- Mode: %s\n- Model: %s\n- Reasoning: %s\n- Workdir: %s", agentName, mode, model, reasoning, workDir)
+	}
+}
+
+func detailsSessionBlock(lang Language, sessionID, sessionName string, historyCount int, bindingState, agentSID, planReturnMode string) string {
+	switch lang {
+	case LangChinese:
+		return fmt.Sprintf("会话绑定\n- cc-connect Session: %s\n- 名称: %s\n- 历史条数: %d\n- Binding: %s\n- Agent Session: %s\n- Plan 返回模式: %s", sessionID, sessionName, historyCount, bindingState, agentSID, planReturnMode)
+	case LangTraditionalChinese:
+		return fmt.Sprintf("會話綁定\n- cc-connect Session: %s\n- 名稱: %s\n- 歷史條數: %d\n- Binding: %s\n- Agent Session: %s\n- Plan 返回模式: %s", sessionID, sessionName, historyCount, bindingState, agentSID, planReturnMode)
+	case LangJapanese:
+		return fmt.Sprintf("セッション紐付け\n- cc-connect Session: %s\n- 名前: %s\n- 履歴数: %d\n- Binding: %s\n- Agent Session: %s\n- Plan 復帰モード: %s", sessionID, sessionName, historyCount, bindingState, agentSID, planReturnMode)
+	case LangSpanish:
+		return fmt.Sprintf("Vinculacion de sesion\n- Session cc-connect: %s\n- Nombre: %s\n- Historial: %d\n- Binding: %s\n- Session del agent: %s\n- Modo de retorno de plan: %s", sessionID, sessionName, historyCount, bindingState, agentSID, planReturnMode)
+	default:
+		return fmt.Sprintf("Session\n- cc-connect Session: %s\n- Name: %s\n- History Entries: %d\n- Binding: %s\n- Agent Session: %s\n- Plan Return Mode: %s", sessionID, sessionName, historyCount, bindingState, agentSID, planReturnMode)
+	}
+}
+
+func detailsTranscriptBlock(lang Language, na string, details *SessionDetails) string {
+	originator := na
+	source := na
+	cwd := na
+	model := na
+	reasoning := na
+	mode := na
+	approval := na
+	sandbox := na
+	modelContextWindow := na
+	lastTurnTokens := na
+
+	if details != nil {
+		if strings.TrimSpace(details.Originator) != "" {
+			originator = details.Originator
+		}
+		if strings.TrimSpace(details.Source) != "" {
+			source = details.Source
+		}
+		if strings.TrimSpace(details.Cwd) != "" {
+			cwd = details.Cwd
+		}
+		if strings.TrimSpace(details.Model) != "" {
+			model = details.Model
+		}
+		if strings.TrimSpace(details.ReasoningEffort) != "" {
+			reasoning = details.ReasoningEffort
+		}
+		if strings.TrimSpace(details.CollaborationMode) != "" {
+			mode = details.CollaborationMode
+		}
+		if strings.TrimSpace(details.ApprovalPolicy) != "" {
+			approval = details.ApprovalPolicy
+		}
+		if strings.TrimSpace(details.SandboxMode) != "" {
+			sandbox = details.SandboxMode
+		}
+		if details.ModelContextWindow > 0 {
+			modelContextWindow = strconv.Itoa(details.ModelContextWindow)
+		}
+		if details.LastTurnTotalTokens > 0 {
+			lastTurnTokens = strconv.Itoa(details.LastTurnTotalTokens)
+		}
+	}
+
+	switch lang {
+	case LangChinese:
+		return fmt.Sprintf("Codex Transcript\n- Originator: %s\n- Source: %s\n- 模式: %s\n- 模型: %s\n- 思考强度: %s\n- Approval Policy: %s\n- Sandbox: %s\n- Cwd: %s\n- Effective Context Window: %s\n- Last Turn Tokens: %s", originator, source, mode, model, reasoning, approval, sandbox, cwd, modelContextWindow, lastTurnTokens)
+	case LangTraditionalChinese:
+		return fmt.Sprintf("Codex Transcript\n- Originator: %s\n- Source: %s\n- 模式: %s\n- 模型: %s\n- 思考強度: %s\n- Approval Policy: %s\n- Sandbox: %s\n- Cwd: %s\n- Effective Context Window: %s\n- Last Turn Tokens: %s", originator, source, mode, model, reasoning, approval, sandbox, cwd, modelContextWindow, lastTurnTokens)
+	case LangJapanese:
+		return fmt.Sprintf("Codex Transcript\n- Originator: %s\n- Source: %s\n- モード: %s\n- モデル: %s\n- 思考強度: %s\n- Approval Policy: %s\n- Sandbox: %s\n- Cwd: %s\n- Effective Context Window: %s\n- Last Turn Tokens: %s", originator, source, mode, model, reasoning, approval, sandbox, cwd, modelContextWindow, lastTurnTokens)
+	case LangSpanish:
+		return fmt.Sprintf("Codex Transcript\n- Originator: %s\n- Source: %s\n- Modo: %s\n- Modelo: %s\n- Razonamiento: %s\n- Approval Policy: %s\n- Sandbox: %s\n- Cwd: %s\n- Effective Context Window: %s\n- Last Turn Tokens: %s", originator, source, mode, model, reasoning, approval, sandbox, cwd, modelContextWindow, lastTurnTokens)
+	default:
+		return fmt.Sprintf("Codex Transcript\n- Originator: %s\n- Source: %s\n- Mode: %s\n- Model: %s\n- Reasoning: %s\n- Approval Policy: %s\n- Sandbox: %s\n- Cwd: %s\n- Effective Context Window: %s\n- Last Turn Tokens: %s", originator, source, mode, model, reasoning, approval, sandbox, cwd, modelContextWindow, lastTurnTokens)
+	}
+}
+
+func detailsUsageBlock(lang Language, report *UsageReport, usageErr error) string {
+	lines := []string{detailsUsageHeader(lang)}
+	if usageErr != nil {
+		lines = append(lines, detailsErrorLine(lang, usageErr.Error()))
+		return strings.Join(lines, "\n")
+	}
+	if report == nil {
+		lines = append(lines, detailsNA(lang))
+		return strings.Join(lines, "\n")
+	}
+
+	lines = append(lines, detailsUsageAccountLine(lang, accountDisplay(report)))
+	if len(report.Buckets) == 0 {
+		lines = append(lines, detailsNA(lang))
+		return strings.Join(lines, "\n")
+	}
+	for _, bucket := range report.Buckets {
+		lines = append(lines, detailsUsageBucketLine(lang, bucket))
+		for _, window := range bucket.Windows {
+			lines = append(lines, detailsUsageWindowLine(lang, window))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func detailsUsageHeader(lang Language) string {
+	switch lang {
+	case LangChinese:
+		return "Usage Buckets"
+	case LangTraditionalChinese:
+		return "Usage Buckets"
+	case LangJapanese:
+		return "Usage Buckets"
+	case LangSpanish:
+		return "Usage Buckets"
+	default:
+		return "Usage Buckets"
+	}
+}
+
+func detailsUsageAccountLine(lang Language, value string) string {
+	switch lang {
+	case LangChinese:
+		return "- 账号: " + value
+	case LangTraditionalChinese:
+		return "- 帳號: " + value
+	case LangJapanese:
+		return "- アカウント: " + value
+	case LangSpanish:
+		return "- Cuenta: " + value
+	default:
+		return "- Account: " + value
+	}
+}
+
+func detailsUsageBucketLine(lang Language, bucket UsageBucket) string {
+	status := "allowed"
+	limited := ""
+	if !bucket.Allowed {
+		status = "blocked"
+	}
+	if bucket.LimitReached {
+		limited = ", limit reached"
+	}
+	switch lang {
+	case LangChinese:
+		if !bucket.Allowed {
+			status = "已阻止"
+		} else {
+			status = "允许"
+		}
+		if bucket.LimitReached {
+			limited = "，已触发限制"
+		} else {
+			limited = ""
+		}
+	case LangTraditionalChinese:
+		if !bucket.Allowed {
+			status = "已阻止"
+		} else {
+			status = "允許"
+		}
+		if bucket.LimitReached {
+			limited = "，已觸發限制"
+		} else {
+			limited = ""
+		}
+	case LangJapanese:
+		if !bucket.Allowed {
+			status = "ブロック"
+		} else {
+			status = "許可"
+		}
+		if bucket.LimitReached {
+			limited = "、上限到達"
+		} else {
+			limited = ""
+		}
+	case LangSpanish:
+		if !bucket.Allowed {
+			status = "bloqueado"
+		} else {
+			status = "permitido"
+		}
+		if bucket.LimitReached {
+			limited = ", limite alcanzado"
+		} else {
+			limited = ""
+		}
+	}
+	return fmt.Sprintf("- %s (%s%s)", bucket.Name, status, limited)
+}
+
+func detailsUsageWindowLine(lang Language, window UsageWindow) string {
+	remaining := 100 - window.UsedPercent
+	if remaining < 0 {
+		remaining = 0
+	}
+	reset := formatUsageResetTime(lang, window.ResetAfterSeconds)
+	switch lang {
+	case LangChinese:
+		return fmt.Sprintf("- %s: 已用 %d%%, 剩余 %d%%, 重置 %s", window.Name, window.UsedPercent, remaining, reset)
+	case LangTraditionalChinese:
+		return fmt.Sprintf("- %s: 已用 %d%%, 剩餘 %d%%, 重置 %s", window.Name, window.UsedPercent, remaining, reset)
+	case LangJapanese:
+		return fmt.Sprintf("- %s: 使用 %d%%, 残り %d%%, リセット %s", window.Name, window.UsedPercent, remaining, reset)
+	case LangSpanish:
+		return fmt.Sprintf("- %s: usado %d%%, restante %d%%, reinicio %s", window.Name, window.UsedPercent, remaining, reset)
+	default:
+		return fmt.Sprintf("- %s: used %d%%, remaining %d%%, resets %s", window.Name, window.UsedPercent, remaining, reset)
+	}
+}
+
+func detailsErrorLine(lang Language, errText string) string {
+	switch lang {
+	case LangChinese:
+		return "- 错误: " + errText
+	case LangTraditionalChinese:
+		return "- 錯誤: " + errText
+	case LangJapanese:
+		return "- エラー: " + errText
+	case LangSpanish:
+		return "- Error: " + errText
+	default:
+		return "- Error: " + errText
+	}
+}
+
 func cronTimeFormat(t, now time.Time) string {
 	if t.Year() != now.Year() {
 		return "2006-01-02 15:04"
@@ -4557,7 +5041,7 @@ func helpCardGroups() []helpCardGroup {
 			key:      "system",
 			titleKey: MsgHelpSystemSection,
 			items: []helpCardItem{
-				{command: "/status", action: "nav:/status"},
+				{command: "/details", action: "nav:/details"},
 				{command: "/doctor", action: "nav:/doctor"},
 				{command: "/usage", action: "cmd:/usage"},
 				{command: "/config", action: "nav:/config"},
@@ -5060,6 +5544,16 @@ func (e *Engine) applyLiveModeChange(sessionKey, mode string) bool {
 		return false
 	}
 	return switcher.SetLiveMode(mode)
+}
+
+func (e *Engine) detailsPlanReturnMode(sessionKey, currentMode string) string {
+	if mode := strings.ToLower(strings.TrimSpace(e.sessions.GetOrCreateActive(sessionKey).GetPlanReturnMode())); mode != "" {
+		return mode
+	}
+	if strings.ToLower(strings.TrimSpace(currentMode)) != "plan" || e.projectState == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(e.projectState.PlanReturnMode(sessionKey)))
 }
 
 func (e *Engine) cmdQuiet(p Platform, msg *Message, args []string) {
@@ -6002,8 +6496,8 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 		return e.renderModeCard()
 	case "/lang":
 		return e.renderLangCard()
-	case "/status":
-		return e.renderStatusCard(sessionKey, extractUserID(sessionKey))
+	case "/details":
+		return e.renderDetailsCard(sessionKey)
 	case "/list":
 		page := 1
 		if args != "" {

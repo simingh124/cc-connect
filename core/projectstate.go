@@ -5,11 +5,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
 type projectStateData struct {
-	WorkDirOverride string `json:"work_dir_override,omitempty"`
+	WorkDirOverride string            `json:"work_dir_override,omitempty"`
+	PlanReturnModes map[string]string `json:"plan_return_modes,omitempty"`
 }
 
 // ProjectStateStore persists lightweight runtime state for one project.
@@ -41,6 +43,57 @@ func (ps *ProjectStateStore) SetWorkDirOverride(dir string) {
 
 func (ps *ProjectStateStore) ClearWorkDirOverride() {
 	ps.SetWorkDirOverride("")
+}
+
+func (ps *ProjectStateStore) PlanReturnMode(sessionKey string) string {
+	sessionKey = strings.TrimSpace(sessionKey)
+	if sessionKey == "" {
+		return ""
+	}
+
+	ps.mu.RLock()
+	defer ps.mu.RUnlock()
+	return strings.TrimSpace(ps.state.PlanReturnModes[sessionKey])
+}
+
+func (ps *ProjectStateStore) SetPlanReturnMode(sessionKey, mode string) bool {
+	sessionKey = strings.TrimSpace(sessionKey)
+	mode = strings.TrimSpace(mode)
+	if sessionKey == "" || mode == "" {
+		return false
+	}
+
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if ps.state.PlanReturnModes == nil {
+		ps.state.PlanReturnModes = make(map[string]string)
+	}
+	if ps.state.PlanReturnModes[sessionKey] == mode {
+		return false
+	}
+	ps.state.PlanReturnModes[sessionKey] = mode
+	return true
+}
+
+func (ps *ProjectStateStore) ClearPlanReturnMode(sessionKey string) bool {
+	sessionKey = strings.TrimSpace(sessionKey)
+	if sessionKey == "" {
+		return false
+	}
+
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if len(ps.state.PlanReturnModes) == 0 {
+		return false
+	}
+	if _, ok := ps.state.PlanReturnModes[sessionKey]; !ok {
+		return false
+	}
+	delete(ps.state.PlanReturnModes, sessionKey)
+	if len(ps.state.PlanReturnModes) == 0 {
+		ps.state.PlanReturnModes = nil
+	}
+	return true
 }
 
 func (ps *ProjectStateStore) Save() {

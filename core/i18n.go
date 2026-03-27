@@ -470,6 +470,7 @@ const (
 	MsgBuiltinCmdUpgrade   MsgKey = "upgrade"
 	MsgBuiltinCmdRestart   MsgKey = "restart"
 	MsgBuiltinCmdStatus    MsgKey = "status"
+	MsgBuiltinCmdDetails   MsgKey = "details"
 	MsgBuiltinCmdUsage     MsgKey = "usage"
 	MsgBuiltinCmdVersion   MsgKey = "version"
 	MsgBuiltinCmdHelp      MsgKey = "help"
@@ -805,7 +806,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/usage\n  Show account/model quota usage\n\n" +
 			"/upgrade\n  Check for updates and self-update\n\n" +
 			"/restart\n  Restart cc-connect service\n\n" +
-			"/status\n  Show system status\n\n" +
+			"/details\n  Show runtime, binding, and transcript details\n\n" +
 			"/version\n  Show cc-connect version\n\n" +
 			"/whoami\n  Show your User ID (for allow_from / admin_from)\n\n" +
 			"/help\n  Show this help\n\n" +
@@ -848,7 +849,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/usage\n  查看账号/模型限额使用情况\n\n" +
 			"/upgrade\n  检查更新并自动升级\n\n" +
 			"/restart\n  重启 cc-connect 服务\n\n" +
-			"/status\n  查看系统状态\n\n" +
+			"/details\n  查看运行态、绑定关系和 Transcript 详情\n\n" +
 			"/version\n  查看 cc-connect 版本\n\n" +
 			"/whoami\n  查看你的 User ID（用于 allow_from / admin_from 配置）\n\n" +
 			"/help\n  显示此帮助\n\n" +
@@ -856,7 +857,7 @@ var messages = map[MsgKey]map[Language]string{
 			"自定义命令：通过 `/commands add` 添加，或在 config.toml 中配置 `[[commands]]`。\n\n" +
 			"命令别名：使用 `/alias add <触发词> <命令>` 或在 config.toml 中配置 `[[aliases]]`。\n\n" +
 			"Agent Skills：自动发现自 .claude/skills/<name>/SKILL.md 等目录。\n\n" +
-			"权限模式：default / edit / plan / yolo",
+			"权限模式：default / plan / auto-edit / full-auto / yolo",
 		LangTraditionalChinese: "📖 可用命令\n\n" +
 			"/new [名稱]\n  建立新會話\n\n" +
 			"/list\n  列出 Agent 會話列表\n\n" +
@@ -891,7 +892,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/usage\n  查看帳號/模型限額使用情況\n\n" +
 			"/upgrade\n  檢查更新並自動升級\n\n" +
 			"/restart\n  重啟 cc-connect 服務\n\n" +
-			"/status\n  查看系統狀態\n\n" +
+			"/details\n  查看執行態、綁定關係與 Transcript 詳情\n\n" +
 			"/version\n  查看 cc-connect 版本\n\n" +
 			"/whoami\n  查看你的 User ID（用於 allow_from / admin_from 設定）\n\n" +
 			"/help\n  顯示此說明\n\n" +
@@ -899,7 +900,7 @@ var messages = map[MsgKey]map[Language]string{
 			"自訂命令：透過 `/commands add` 新增，或在 config.toml 中配置 `[[commands]]`。\n\n" +
 			"命令別名：使用 `/alias add <觸發詞> <命令>` 或在 config.toml 中配置 `[[aliases]]`。\n\n" +
 			"Agent Skills：自動發現自 .claude/skills/<name>/SKILL.md 等目錄。\n\n" +
-			"權限模式：default / edit / plan / yolo",
+			"權限模式：default / plan / auto-edit / full-auto / yolo",
 		LangJapanese: "📖 利用可能なコマンド\n\n" +
 			"/new [名前]\n  新しいセッションを開始\n\n" +
 			"/list\n  エージェントセッション一覧\n\n" +
@@ -933,7 +934,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/usage\n  アカウント/モデル使用量を表示\n\n" +
 			"/upgrade\n  アップデートを確認して自動更新\n\n" +
 			"/restart\n  cc-connect サービスを再起動\n\n" +
-			"/status\n  システム状態を表示\n\n" +
+			"/details\n  実行状態、紐付け、Transcript 詳細を表示\n\n" +
 			"/version\n  cc-connect のバージョンを表示\n\n" +
 			"/whoami\n  あなたの User ID を表示（allow_from / admin_from 設定用）\n\n" +
 			"/help\n  このヘルプを表示\n\n" +
@@ -975,7 +976,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/usage\n  Mostrar uso de cuota de cuenta/modelo\n\n" +
 			"/upgrade\n  Buscar actualizaciones y auto-actualizar\n\n" +
 			"/restart\n  Reiniciar el servicio cc-connect\n\n" +
-			"/status\n  Mostrar estado del sistema\n\n" +
+			"/details\n  Mostrar detalles de runtime, vinculacion y transcript\n\n" +
 			"/version\n  Mostrar versión de cc-connect\n\n" +
 			"/whoami\n  Mostrar tu User ID (para allow_from / admin_from)\n\n" +
 			"/help\n  Mostrar esta ayuda\n\n" +
@@ -1136,7 +1137,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/whoami — Show your User ID\n" +
 			"/upgrade — Check for updates\n" +
 			"/restart — Restart service\n" +
-			"/status — System status\n" +
+			"/details — Runtime, binding, and transcript details\n" +
 			"/version — Show version",
 		LangChinese: "**系统**\n" +
 			"/config [get|set|reload] — 运行时配置\n" +
@@ -1145,7 +1146,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/whoami — 查看你的 User ID\n" +
 			"/upgrade — 检查更新\n" +
 			"/restart — 重启服务\n" +
-			"/status — 系统状态\n" +
+			"/details — 运行态、绑定关系和 Transcript 详情\n" +
 			"/version — 查看版本",
 		LangTraditionalChinese: "**系統**\n" +
 			"/config [get|set|reload] — 執行階段配置\n" +
@@ -1154,7 +1155,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/whoami — 查看你的 User ID\n" +
 			"/upgrade — 檢查更新\n" +
 			"/restart — 重啟服務\n" +
-			"/status — 系統狀態\n" +
+			"/details — 執行態、綁定關係與 Transcript 詳情\n" +
 			"/version — 查看版本",
 		LangJapanese: "**システム**\n" +
 			"/config [get|set|reload] — ランタイム設定\n" +
@@ -1163,7 +1164,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/whoami — User ID を表示\n" +
 			"/upgrade — アップデート確認\n" +
 			"/restart — サービス再起動\n" +
-			"/status — システム状態\n" +
+			"/details — 実行状態、紐付け、Transcript 詳細\n" +
 			"/version — バージョン表示",
 		LangSpanish: "**Sistema**\n" +
 			"/config [get|set|reload] — Configuración\n" +
@@ -1172,7 +1173,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/whoami — Mostrar tu User ID\n" +
 			"/upgrade — Buscar actualizaciones\n" +
 			"/restart — Reiniciar servicio\n" +
-			"/status — Estado del sistema\n" +
+			"/details — Detalles de runtime, vinculacion y transcript\n" +
 			"/version — Mostrar versión",
 	},
 	MsgHelpTip: {
@@ -3143,6 +3144,13 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "查看系統狀態",
 		LangJapanese:           "システム状態を表示",
 		LangSpanish:            "Mostrar estado del sistema",
+	},
+	MsgBuiltinCmdDetails: {
+		LangEnglish:            "Show runtime, binding, and transcript details",
+		LangChinese:            "查看运行态、绑定关系和 Transcript 详情",
+		LangTraditionalChinese: "查看執行態、綁定關係與 Transcript 詳情",
+		LangJapanese:           "実行状態、紐付け、Transcript 詳細を表示",
+		LangSpanish:            "Mostrar detalles de runtime, vinculacion y transcript",
 	},
 	MsgBuiltinCmdUsage: {
 		LangEnglish:            "Show account/model quota usage",

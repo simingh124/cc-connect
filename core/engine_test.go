@@ -472,6 +472,33 @@ func (a *stubUsageAgent) GetUsage(_ context.Context) (*UsageReport, error) {
 	return a.report, a.err
 }
 
+type stubDetailsAgent struct {
+	stubModelModeAgent
+	workDir    string
+	details    *SessionDetails
+	report     *UsageReport
+	err        error
+	usageCalls int
+}
+
+func (a *stubDetailsAgent) GetWorkDir() string {
+	return a.workDir
+}
+
+func (a *stubDetailsAgent) GetUsage(_ context.Context) (*UsageReport, error) {
+	a.usageCalls++
+	return a.report, a.err
+}
+
+func (a *stubDetailsAgent) GetSessionDetails(_ context.Context, sessionID string) (*SessionDetails, error) {
+	if a.details == nil {
+		return nil, nil
+	}
+	cp := *a.details
+	cp.SessionID = sessionID
+	return &cp, nil
+}
+
 func newTestEngine() *Engine {
 	return NewEngine("test", &stubAgent{}, []Platform{&stubPlatformEngine{n: "test"}}, "", LangEnglish)
 }
@@ -3321,6 +3348,14 @@ func TestHandleCardNav_HelpSwitchesTabs(t *testing.T) {
 	}
 	if strings.Contains(text, "**/new**") {
 		t.Fatalf("agent help text = %q, should not include session commands", text)
+	}
+}
+
+func TestHandleCardNav_StatusIsNotExposed(t *testing.T) {
+	e := NewEngine("test", &stubAgent{}, []Platform{&stubPlatformEngine{n: "test"}}, "", LangEnglish)
+
+	if card := e.handleCardNav("nav:/status", "test:user1"); card != nil {
+		t.Fatalf("handleCardNav(nav:/status) returned %#v, want nil so /status is not exposed by cc-connect cards", card)
 	}
 }
 

@@ -335,6 +335,79 @@ func TestSession_GetName(t *testing.T) {
 	}
 }
 
+func TestSession_PlanReturnMode(t *testing.T) {
+	s := &Session{}
+	if got := s.GetPlanReturnMode(); got != "" {
+		t.Fatalf("initial GetPlanReturnMode = %q, want empty", got)
+	}
+	s.SetPlanReturnMode("yolo")
+	if got := s.GetPlanReturnMode(); got != "yolo" {
+		t.Fatalf("GetPlanReturnMode = %q, want yolo", got)
+	}
+	if !s.ClearPlanReturnMode() {
+		t.Fatal("ClearPlanReturnMode() = false, want true")
+	}
+	if got := s.GetPlanReturnMode(); got != "" {
+		t.Fatalf("GetPlanReturnMode after clear = %q, want empty", got)
+	}
+	if s.ClearPlanReturnMode() {
+		t.Fatal("second ClearPlanReturnMode() = true, want false")
+	}
+}
+
+func TestSession_ForceFreshNextTurn(t *testing.T) {
+	s := &Session{}
+	if s.ShouldForceFreshNextTurn() {
+		t.Fatal("initial ShouldForceFreshNextTurn() = true, want false")
+	}
+
+	s.MarkForceFreshNextTurn()
+	if !s.ShouldForceFreshNextTurn() {
+		t.Fatal("ShouldForceFreshNextTurn() = false after mark, want true")
+	}
+	if !s.ConsumeForceFreshNextTurn() {
+		t.Fatal("ConsumeForceFreshNextTurn() = false, want true")
+	}
+	if s.ShouldForceFreshNextTurn() {
+		t.Fatal("ShouldForceFreshNextTurn() = true after consume, want false")
+	}
+	if s.ConsumeForceFreshNextTurn() {
+		t.Fatal("second ConsumeForceFreshNextTurn() = true, want false")
+	}
+}
+
+func TestSessionManager_PersistsPlanReturnMode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sessions.json")
+
+	sm1 := NewSessionManager(path)
+	s1 := sm1.GetOrCreateActive("user1")
+	s1.SetPlanReturnMode("full-auto")
+	sm1.Save()
+
+	sm2 := NewSessionManager(path)
+	s2 := sm2.GetOrCreateActive("user1")
+	if got := s2.GetPlanReturnMode(); got != "full-auto" {
+		t.Fatalf("GetPlanReturnMode after reload = %q, want full-auto", got)
+	}
+}
+
+func TestSessionManager_PersistsForceFreshNextTurn(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sessions.json")
+
+	sm1 := NewSessionManager(path)
+	s1 := sm1.GetOrCreateActive("user1")
+	s1.MarkForceFreshNextTurn()
+	sm1.Save()
+
+	sm2 := NewSessionManager(path)
+	s2 := sm2.GetOrCreateActive("user1")
+	if !s2.ShouldForceFreshNextTurn() {
+		t.Fatal("ShouldForceFreshNextTurn() after reload = false, want true")
+	}
+}
+
 func TestSessionManager_InvalidateForAgent(t *testing.T) {
 	sm := NewSessionManager("")
 
