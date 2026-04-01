@@ -172,6 +172,8 @@ const (
 	MsgListSwitchHint            MsgKey = "list_switch_hint"
 	MsgListError                 MsgKey = "list_error"
 	MsgHistoryEmpty              MsgKey = "history_empty"
+	MsgReplayUsage               MsgKey = "replay_usage"
+	MsgReplayNotFound            MsgKey = "replay_not_found"
 	MsgNameUsage                 MsgKey = "name_usage"
 	MsgNameSet                   MsgKey = "name_set"
 	MsgNameNoSession             MsgKey = "name_no_session"
@@ -454,6 +456,7 @@ const (
 	MsgBuiltinCmdName      MsgKey = "name"
 	MsgBuiltinCmdCurrent   MsgKey = "current"
 	MsgBuiltinCmdHistory   MsgKey = "history"
+	MsgBuiltinCmdReplay    MsgKey = "replay"
 	MsgBuiltinCmdProvider  MsgKey = "provider"
 	MsgBuiltinCmdMemory    MsgKey = "memory"
 	MsgBuiltinCmdAllow     MsgKey = "allow"
@@ -807,6 +810,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/name [number] <text>\n  Name a session for easy identification\n\n" +
 			"/current\n  Show current active session\n\n" +
 			"/history [n]\n  Show last n messages (default 10)\n\n" +
+			"/replay <number>\n  Show the nth latest message (includes user and assistant messages)\n\n" +
 			"/provider [list|add|remove|switch|clear]\n  Manage API providers\n\n" +
 			"/memory [add|global|global add]\n  View/edit agent memory files\n\n" +
 			"/allow <tool>\n  Pre-allow a tool (next session)\n\n" +
@@ -850,6 +854,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/name [序号] <名称>\n  给会话命名，方便识别\n\n" +
 			"/current\n  查看当前活跃会话\n\n" +
 			"/history [n]\n  查看最近 n 条消息（默认 10）\n\n" +
+			"/replay <数字>\n  查看最近往前第 n 条消息（包含用户和助手消息）\n\n" +
 			"/provider [list|add|remove|switch|clear]\n  管理 API Provider\n\n" +
 			"/memory [add|global|global add]\n  查看/编辑 Agent 记忆文件\n\n" +
 			"/allow <工具名>\n  预授权工具（下次会话生效）\n\n" +
@@ -893,6 +898,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/name [序號] <名稱>\n  為會話命名，方便辨識\n\n" +
 			"/current\n  查看當前活躍會話\n\n" +
 			"/history [n]\n  查看最近 n 條訊息（預設 10）\n\n" +
+			"/replay <數字>\n  查看最近往前第 n 條訊息（包含使用者與助手訊息）\n\n" +
 			"/provider [list|add|remove|switch|clear]\n  管理 API Provider\n\n" +
 			"/memory [add|global|global add]\n  查看/編輯 Agent 記憶檔案\n\n" +
 			"/allow <工具名>\n  預授權工具（下次會話生效）\n\n" +
@@ -935,6 +941,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/name [番号] <名前>\n  セッションに名前を付ける\n\n" +
 			"/current\n  現在のアクティブセッションを表示\n\n" +
 			"/history [n]\n  直近 n 件のメッセージを表示（デフォルト 10）\n\n" +
+			"/replay <number>\n  新しい順で n 件目のメッセージを表示（ユーザーとアシスタントの両方を含む）\n\n" +
 			"/provider [list|add|remove|switch|clear]\n  API プロバイダ管理\n\n" +
 			"/memory [add|global|global add]\n  エージェントメモリの表示/編集\n\n" +
 			"/allow <ツール名>\n  ツールを事前許可（次のセッションで有効）\n\n" +
@@ -977,6 +984,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/name [número] <texto>\n  Nombrar una sesión para fácil identificación\n\n" +
 			"/current\n  Mostrar sesión activa actual\n\n" +
 			"/history [n]\n  Mostrar últimos n mensajes (por defecto 10)\n\n" +
+			"/replay <número>\n  Mostrar el mensaje n desde el más reciente (incluye usuario y asistente)\n\n" +
 			"/provider [list|add|remove|switch|clear]\n  Gestionar proveedores API\n\n" +
 			"/memory [add|global|global add]\n  Ver/editar archivos de memoria del agente\n\n" +
 			"/allow <herramienta>\n  Pre-autorizar herramienta (próxima sesión)\n\n" +
@@ -1028,7 +1036,8 @@ var messages = map[MsgKey]map[Language]string{
 			"/delete <number>|1,2,3|3-7|1,3-5,8 — Delete session(s)\n" +
 			"/name [number] <text> — Name a session\n" +
 			"/current — Show active session\n" +
-			"/history [n] — Show last n messages",
+			"/history [n] — Show last n messages\n" +
+			"/replay <number> — Show the nth latest message",
 		LangChinese: "**会话管理**\n" +
 			"/new [名称] — 创建新会话\n" +
 			"/list — 列出会话列表\n" +
@@ -1037,7 +1046,8 @@ var messages = map[MsgKey]map[Language]string{
 			"/delete <序号>|1,2,3|3-7|1,3-5,8 — 删除会话\n" +
 			"/name [序号] <名称> — 命名会话\n" +
 			"/current — 查看当前会话\n" +
-			"/history [n] — 查看最近 n 条消息",
+			"/history [n] — 查看最近 n 条消息\n" +
+			"/replay <数字> — 查看最近往前第 n 条消息",
 		LangTraditionalChinese: "**會話管理**\n" +
 			"/new [名稱] — 建立新會話\n" +
 			"/list — 列出會話列表\n" +
@@ -1046,7 +1056,8 @@ var messages = map[MsgKey]map[Language]string{
 			"/delete <序號>|1,2,3|3-7|1,3-5,8 — 刪除會話\n" +
 			"/name [序號] <名稱> — 命名會話\n" +
 			"/current — 查看當前會話\n" +
-			"/history [n] — 查看最近 n 條訊息",
+			"/history [n] — 查看最近 n 條訊息\n" +
+			"/replay <數字> — 查看最近往前第 n 條訊息",
 		LangJapanese: "**セッション管理**\n" +
 			"/new [名前] — 新しいセッションを開始\n" +
 			"/list — セッション一覧\n" +
@@ -1055,7 +1066,8 @@ var messages = map[MsgKey]map[Language]string{
 			"/delete <番号>|1,2,3|3-7|1,3-5,8 — セッション削除\n" +
 			"/name [番号] <名前> — セッションに名前を付ける\n" +
 			"/current — 現在のセッションを表示\n" +
-			"/history [n] — 直近 n 件のメッセージを表示",
+			"/history [n] — 直近 n 件のメッセージを表示\n" +
+			"/replay <number> — 新しい順で n 件目のメッセージを表示",
 		LangSpanish: "**Gestión de sesiones**\n" +
 			"/new [nombre] — Iniciar nueva sesión\n" +
 			"/list — Listar sesiones\n" +
@@ -1064,7 +1076,8 @@ var messages = map[MsgKey]map[Language]string{
 			"/delete <número>|1,2,3|3-7|1,3-5,8 — Eliminar sesión(es)\n" +
 			"/name [número] <texto> — Nombrar sesión\n" +
 			"/current — Mostrar sesión activa\n" +
-			"/history [n] — Mostrar últimos n mensajes",
+			"/history [n] — Mostrar últimos n mensajes\n" +
+			"/replay <número> — Mostrar el mensaje n desde el más reciente",
 	},
 	MsgHelpAgentSection: {
 		LangEnglish: "**Agent Configuration**\n" +
@@ -1264,6 +1277,20 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "當前會話暫無歷史訊息。",
 		LangJapanese:           "現在のセッションに履歴がありません。",
 		LangSpanish:            "No hay historial en la sesión actual.",
+	},
+	MsgReplayUsage: {
+		LangEnglish:            "Usage: `/replay <number>`",
+		LangChinese:            "用法：`/replay <数字>`",
+		LangTraditionalChinese: "用法：`/replay <數字>`",
+		LangJapanese:           "使い方：`/replay <number>`",
+		LangSpanish:            "Uso: `/replay <número>`",
+	},
+	MsgReplayNotFound: {
+		LangEnglish:            "❌ Replay index out of range: %d",
+		LangChinese:            "❌ /replay 序号超出范围：%d",
+		LangTraditionalChinese: "❌ /replay 序號超出範圍：%d",
+		LangJapanese:           "❌ /replay の番号が範囲外です: %d",
+		LangSpanish:            "❌ Índice de /replay fuera de rango: %d",
 	},
 	MsgNameUsage: {
 		LangEnglish:            "Usage:\n`/name <text>` — name the current session\n`/name <number> <text>` — name a session by list number",
@@ -3037,6 +3064,13 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "查看最近 n 條訊息，參數: [n]（預設 10）",
 		LangJapanese:           "直近 n 件のメッセージを表示、引数: [n]（デフォルト 10）",
 		LangSpanish:            "Mostrar últimos n mensajes, arg: [n] (por defecto 10)",
+	},
+	MsgBuiltinCmdReplay: {
+		LangEnglish:            "Show the nth latest message, arg: <number>",
+		LangChinese:            "查看最近往前第 n 条消息，参数: <数字>",
+		LangTraditionalChinese: "查看最近往前第 n 條訊息，參數: <數字>",
+		LangJapanese:           "新しい順で n 件目のメッセージを表示、引数: <number>",
+		LangSpanish:            "Mostrar el mensaje n desde el más reciente, arg: <número>",
 	},
 	MsgBuiltinCmdProvider: {
 		LangEnglish:            "Manage API providers, arg: [list|add|remove|switch|clear]",

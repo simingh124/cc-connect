@@ -499,6 +499,26 @@ func (a *stubDetailsAgent) GetSessionDetails(_ context.Context, sessionID string
 	return &cp, nil
 }
 
+type stubHistoryAgent struct {
+	stubAgent
+	history []HistoryEntry
+	err     error
+}
+
+func (a *stubHistoryAgent) GetSessionHistory(_ context.Context, _ string, limit int) ([]HistoryEntry, error) {
+	if a.err != nil {
+		return nil, a.err
+	}
+	if limit <= 0 || limit >= len(a.history) {
+		out := make([]HistoryEntry, len(a.history))
+		copy(out, a.history)
+		return out, nil
+	}
+	out := make([]HistoryEntry, limit)
+	copy(out, a.history[len(a.history)-limit:])
+	return out, nil
+}
+
 func newTestEngine() *Engine {
 	return NewEngine("test", &stubAgent{}, []Platform{&stubPlatformEngine{n: "test"}}, "", LangEnglish)
 }
@@ -7513,6 +7533,74 @@ func TestCmdDetails_UsesCardOnCardPlatform(t *testing.T) {
 	}
 }
 
+func TestCmdReplay_ReturnsNthLatestMessageFromLocalHistory(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+
+	msg := &Message{
+		SessionKey: "test:ch1:user1",
+		Platform:   "test",
+		UserID:     "user1",
+		ReplyCtx:   "ctx",
+		Content:    "/replay 2",
+	}
+
+	session := e.sessions.GetOrCreateActive(msg.SessionKey)
+	session.AddHistory("user", "first user message")
+	session.AddHistory("assistant", "assistant answer")
+	session.AddHistory("user", "latest user follow-up")
+
+	if !e.handleCommand(p, msg, msg.Content) {
+		t.Fatal("handleCommand(/replay 2) = false, want true")
+	}
+	if len(p.sent) == 0 {
+		t.Fatal("expected /replay to produce a reply")
+	}
+
+	got := p.sent[0]
+	if !strings.Contains(got, "assistant answer") {
+		t.Fatalf("replay output missing target message: %s", got)
+	}
+	if !strings.Contains(got, "🤖") {
+		t.Fatalf("replay output missing assistant marker: %s", got)
+	}
+}
+
+func TestCmdReplay_FallsBackToAgentTranscriptHistory(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubHistoryAgent{
+		history: []HistoryEntry{
+			{Role: "user", Content: "older user prompt"},
+			{Role: "assistant", Content: "older assistant answer"},
+			{Role: "user", Content: "latest user prompt"},
+		},
+	}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+
+	msg := &Message{
+		SessionKey: "test:ch1:user1",
+		Platform:   "test",
+		UserID:     "user1",
+		ReplyCtx:   "ctx",
+		Content:    "/replay 2",
+	}
+
+	session := e.sessions.GetOrCreateActive(msg.SessionKey)
+	session.SetAgentSessionID("thread-42", "codex")
+
+	if !e.handleCommand(p, msg, msg.Content) {
+		t.Fatal("handleCommand(/replay 2) = false, want true")
+	}
+	if len(p.sent) == 0 {
+		t.Fatal("expected /replay to produce a reply")
+	}
+
+	got := p.sent[0]
+	if !strings.Contains(got, "older assistant answer") {
+		t.Fatalf("replay output missing transcript-backed message: %s", got)
+	}
+}
+
 func TestCmdDefault_UsesProjectStatePlanReturnModeFallback(t *testing.T) {
 	p := &stubPlatformEngine{n: "plain"}
 	agent := &stubModelModeAgent{mode: "plan"}
@@ -7552,6 +7640,24 @@ func TestGetAllCommands_UsesDetailsDescription(t *testing.T) {
 		return
 	}
 	t.Fatal("details command not found in GetAllCommands output")
+}
+
+func TestGetAllCommands_UsesReplayDescription(t *testing.T) {
+	e := NewEngine("test", &stubAgent{}, []Platform{&stubPlatformEngine{n: "plain"}}, "", LangEnglish)
+
+	for _, cmd := range e.GetAllCommands() {
+		if cmd.Command != "replay" {
+			continue
+		}
+		if cmd.Description == "" || cmd.Description == "replay" {
+			t.Fatalf("replay command has unexpected description: %+v", cmd)
+		}
+		if !strings.Contains(cmd.Description, "number") {
+			t.Fatalf("replay command description = %q, want number-oriented help text", cmd.Description)
+		}
+		return
+	}
+	t.Fatal("replay command not found in GetAllCommands output")
 }
 
 func TestGetAllCommands_ExposesStatusCommand(t *testing.T) {

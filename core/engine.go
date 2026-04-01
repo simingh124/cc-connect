@@ -2710,6 +2710,7 @@ var builtinCommands = []struct {
 	{[]string{"details", "detail"}, "details"},
 	{[]string{"usage", "quota"}, "usage"},
 	{[]string{"history"}, "history"},
+	{[]string{"replay"}, "replay"},
 	{[]string{"allow"}, "allow"},
 	{[]string{"model"}, "model"},
 	{[]string{"reasoning", "effort"}, "reasoning"},
@@ -2874,6 +2875,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdUsage(p, msg)
 	case "history":
 		e.cmdHistory(p, msg, args)
+	case "replay":
+		e.cmdReplay(p, msg, args)
 	case "allow":
 		e.cmdAllow(p, msg, args)
 	case "model":
@@ -4875,15 +4878,7 @@ func (e *Engine) cmdHistory(p Platform, msg *Message, args []string) {
 		n = v
 	}
 
-	entries := s.GetHistory(n)
-	agentSID := s.GetAgentSessionID()
-	if len(entries) == 0 && agentSID != "" {
-		if hp, ok := agent.(HistoryProvider); ok {
-			if agentEntries, err := hp.GetSessionHistory(e.ctx, agentSID, n); err == nil {
-				entries = agentEntries
-			}
-		}
-	}
+	entries := e.loadHistoryEntries(agent, s, n, false)
 
 	if len(entries) == 0 {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgHistoryEmpty))
@@ -4893,17 +4888,83 @@ func (e *Engine) cmdHistory(p Platform, msg *Message, args []string) {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("📜 History (last %d):\n\n", len(entries)))
 	for _, h := range entries {
-		icon := "👤"
-		if h.Role == "assistant" {
-			icon = "🤖"
-		}
-		content := h.Content
-		if len([]rune(content)) > 200 {
-			content = string([]rune(content)[:200]) + "..."
-		}
-		sb.WriteString(fmt.Sprintf("%s [%s]\n%s\n\n", icon, h.Timestamp.Format("15:04:05"), content))
+		sb.WriteString(formatHistoryEntry(h, 200))
+		sb.WriteString("\n\n")
 	}
 	e.reply(p, msg.ReplyCtx, sb.String())
+}
+
+func (e *Engine) cmdReplay(p Platform, msg *Message, args []string) {
+	if len(args) != 1 {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgReplayUsage))
+		return
+	}
+
+	index, err := strconv.Atoi(args[0])
+	if err != nil || index <= 0 {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgReplayUsage))
+		return
+	}
+
+	agent, sessions, _, err := e.commandContext(p, msg)
+	if err != nil {
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
+		return
+	}
+
+	s := sessions.GetOrCreateActive(msg.SessionKey)
+	entries := e.loadHistoryEntries(agent, s, index, true)
+	if len(entries) < index {
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgReplayNotFound, index))
+		return
+	}
+
+	entry := entries[len(entries)-index]
+	e.reply(p, msg.ReplyCtx, formatHistoryEntry(entry, 0))
+}
+
+func (e *Engine) loadHistoryEntries(agent Agent, s *Session, limit int, fallbackWhenShort bool) []HistoryEntry {
+	entries := s.GetHistory(limit)
+	agentSID := s.GetAgentSessionID()
+	if agentSID == "" {
+		return entries
+	}
+
+	needAgentFallback := len(entries) == 0 || (fallbackWhenShort && len(entries) < limit)
+	if !needAgentFallback {
+		return entries
+	}
+
+	hp, ok := agent.(HistoryProvider)
+	if !ok {
+		return entries
+	}
+
+	agentEntries, err := hp.GetSessionHistory(e.ctx, agentSID, limit)
+	if err != nil || len(agentEntries) < len(entries) {
+		return entries
+	}
+	return agentEntries
+}
+
+func historyRoleIcon(role string) string {
+	if role == "assistant" {
+		return "🤖"
+	}
+	return "👤"
+}
+
+func formatHistoryEntry(entry HistoryEntry, maxRunes int) string {
+	content := entry.Content
+	if maxRunes > 0 && len([]rune(content)) > maxRunes {
+		content = string([]rune(content)[:maxRunes]) + "..."
+	}
+
+	icon := historyRoleIcon(entry.Role)
+	if entry.Timestamp.IsZero() {
+		return fmt.Sprintf("%s\n%s", icon, content)
+	}
+	return fmt.Sprintf("%s [%s]\n%s", icon, entry.Timestamp.Format("15:04:05"), content)
 }
 
 func (e *Engine) cmdLang(p Platform, msg *Message, args []string) {
@@ -5019,6 +5080,7 @@ func helpCardGroups() []helpCardGroup {
 				{command: "/switch", action: "nav:/list"},
 				{command: "/search", action: "cmd:/search"},
 				{command: "/history", action: "nav:/history"},
+				{command: "/replay", action: "cmd:/replay"},
 				{command: "/delete", action: "cmd:/delete"},
 				{command: "/name", action: "cmd:/name"},
 			},
@@ -7578,16 +7640,7 @@ func (e *Engine) renderCurrentCard(sessionKey string) *Card {
 func (e *Engine) renderHistoryCard(sessionKey string) *Card {
 	agent, sessions := e.sessionContextForKey(sessionKey)
 	s := sessions.GetOrCreateActive(sessionKey)
-	entries := s.GetHistory(10)
-
-	agentSID := s.GetAgentSessionID()
-	if len(entries) == 0 && agentSID != "" {
-		if hp, ok := agent.(HistoryProvider); ok {
-			if agentEntries, err := hp.GetSessionHistory(e.ctx, agentSID, 10); err == nil {
-				entries = agentEntries
-			}
-		}
-	}
+	entries := e.loadHistoryEntries(agent, s, 10, false)
 
 	if len(entries) == 0 {
 		return e.simpleCard(e.i18n.T(MsgCardTitleHistory), "turquoise", e.i18n.T(MsgHistoryEmpty))
@@ -7595,15 +7648,8 @@ func (e *Engine) renderHistoryCard(sessionKey string) *Card {
 
 	var sb strings.Builder
 	for _, h := range entries {
-		icon := "👤"
-		if h.Role == "assistant" {
-			icon = "🤖"
-		}
-		content := h.Content
-		if len([]rune(content)) > 200 {
-			content = string([]rune(content)[:200]) + "..."
-		}
-		sb.WriteString(fmt.Sprintf("%s [%s]\n%s\n\n", icon, h.Timestamp.Format("15:04:05"), content))
+		sb.WriteString(formatHistoryEntry(h, 200))
+		sb.WriteString("\n\n")
 	}
 
 	return NewCard().
