@@ -3,6 +3,33 @@
 Before changing this repo, read [PROGRAM.md](/mnt/step3-abla/siming/code_repo/cc-connect-latest/PROGRAM.md). It is the project-specific dynamic knowledge base for this checkout: validated environment facts, repo-local pitfalls, deployment gotchas, and debugging lessons that are easy to miss if you only read the code.
 After meaningful debugging or development work in this repo, update [PROGRAM.md](/mnt/step3-abla/siming/code_repo/cc-connect-latest/PROGRAM.md) only when you have new project-specific, high-value lessons that will reduce future trial-and-error. Do not append generic tool usage, basic Git/Go knowledge, or one-off operation logs.
 
+## cc-connect Scheduled Tasks
+
+When the user asks for recurring or scheduled work in this repo (for example:
+"every day at 6am" or "every Monday morning"), use the shell tool to run:
+
+```bash
+cc-connect cron add --cron "<min> <hour> <day> <month> <weekday>" --prompt "<task description>" --desc "<short label>"
+```
+
+Environment variables `CC_PROJECT` and `CC_SESSION_KEY` are already set by
+cc-connect in the agent session, so do **not** pass `--project` or
+`--session-key`.
+
+Examples:
+
+```bash
+cc-connect cron add --cron "0 6 * * *" --prompt "Collect GitHub trending repos and send a summary" --desc "Daily GitHub Trending"
+cc-connect cron add --cron "0 9 * * 1" --prompt "Generate a weekly project status report" --desc "Weekly Report"
+```
+
+To inspect or remove scheduled jobs:
+
+```bash
+cc-connect cron list
+cc-connect cron del <job-id>
+```
+
 ## Project Overview
 
 CC-Connect is a bridge that connects AI coding agents (Claude Code, Codex, Gemini CLI, Cursor, etc.) with messaging platforms (Feishu/Lark, Telegram, Discord, Slack, DingTalk, WeChat Work, QQ, LINE). Users interact with their coding agent through their preferred messaging app.

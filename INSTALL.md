@@ -7,6 +7,13 @@
 cc-connect bridges local AI coding assistants to messaging platforms (Feishu, DingTalk, Telegram, Slack, Discord, LINE, WeChat Work, QQ), and — in **beta / pre-release builds only** — **personal WeChat** via the **Weixin (ilink)** platform. Stable releases focus on the first set of platforms; **personal WeChat is not part of the default stable npm binary yet.**
 
 GitHub: https://github.com/chenhg5/cc-connect
+Fork releases for this customized checkout: https://github.com/simingh124/cc-connect/releases
+
+**Deployment rule for this repo checkout:** if you are deploying the customized
+behavior from this fork, use the **fork's self-built release artifacts** from
+`simingh124/cc-connect`, not the upstream npm package or upstream release
+assets. Upstream packages are only suitable when you intentionally want vanilla
+official behavior without the fork-only changes in this checkout.
 
 **IMPORTANT: If you are an AI agent helping a user install cc-connect, use interactive tools (like AskUserQuestion) to guide them through configuration choices:**
 - Agent selection (Claude Code, Cursor, Gemini, etc.)
@@ -18,6 +25,12 @@ Don't guess values—always ask the user to choose via interactive prompts.
 
 ## Step 1: Install cc-connect
 
+**Repo checkout deployment recommendation:** if you are deploying from a Git
+checkout and expect the running service to include local patches or unmerged
+changes, prefer **Option C (build from source)**. The npm package and release
+artifacts only install published binaries, so they will not contain your local
+modifications.
+
 ### Option A: npm (recommended for most users)
 
 ```bash
@@ -27,6 +40,12 @@ npm install -g cc-connect
 After installation, the `cc-connect` binary will be available globally.
 
 This installs the **latest stable** release. It does **not** include the **Weixin (personal WeChat, ilink)** platform until that feature is promoted to stable.
+
+**Automation note:** the npm package is a thin wrapper that downloads the
+platform-specific binary during `postinstall`. If `npm install -g cc-connect`
+stalls during that download step, or completes without a working `cc-connect`
+binary in `PATH`, skip to **Option B** and install the matching release asset
+manually.
 
 ### Option A-beta: npm beta (required for personal WeChat / Weixin ilink)
 
@@ -46,7 +65,14 @@ For binaries, use a **Pre-release** from [GitHub Releases](https://github.com/ch
 
 ### Option B: Download binary from GitHub Releases
 
-Go to https://github.com/chenhg5/cc-connect/releases and download the binary for your platform.
+For this customized fork deployment, download the binary from:
+
+- Fork release page: https://github.com/simingh124/cc-connect/releases
+- Upstream release page: https://github.com/chenhg5/cc-connect/releases
+
+Use the **fork release page** when deploying this repo's customized behavior.
+Only use upstream releases when you intentionally want the vanilla upstream
+version.
 
 - **Stable:** use the **Latest** release assets (names may include version, e.g. `cc-connect-vX.Y.Z-linux-amd64`).
 - **Personal WeChat (Weixin):** download a **Pre-release** / beta tag asset — **`latest` stable does not include Weixin** until the feature is promoted.
@@ -58,11 +84,18 @@ Typical artifact names (check the release page for exact filenames):
 - Windows: `cc-connect-<version>-windows-amd64.exe` (or `.zip`)
 
 ```bash
-# Example for Linux amd64 (replace URL with the asset link from the release you chose):
-curl -L -o cc-connect https://github.com/chenhg5/cc-connect/releases/latest/download/cc-connect-linux-amd64
-chmod +x cc-connect
-sudo mv cc-connect /usr/local/bin/
+# Example for Linux amd64 using a versioned release asset from the fork:
+VERSION="vX.Y.Z"
+curl -L -o cc-connect.tar.gz \
+  "https://github.com/simingh124/cc-connect/releases/download/${VERSION}/cc-connect-${VERSION}-linux-amd64.tar.gz"
+tar -xzf cc-connect.tar.gz
+chmod +x "cc-connect-${VERSION}-linux-amd64"
+sudo install -m 755 "cc-connect-${VERSION}-linux-amd64" /usr/local/bin/cc-connect
 ```
+
+If GitHub is slow or blocked in your environment, retry the same versioned asset
+from your configured mirror (for example Gitee) before giving up on manual
+installation.
 
 On macOS, you may need to remove the quarantine attribute:
 
@@ -72,14 +105,19 @@ xattr -d com.apple.quarantine cc-connect
 
 ### Option C: Build from source
 
-Requires Go 1.22+.
+Recommended for customized repo deployments. Requires **Go 1.25.0** (matches
+`go.mod` in this repo).
 
 ```bash
 git clone https://github.com/chenhg5/cc-connect.git
 cd cc-connect
 make build
-# Binary will be at ./cc-connect
+sudo install -m 755 ./cc-connect /usr/local/bin/cc-connect
+cc-connect --version
 ```
+
+Use this path when you want the deployed bot to run the exact code in the
+current checkout instead of the latest published release.
 
 ## Step 2: Install your AI Agent
 
@@ -141,6 +179,21 @@ You can also use a local config in the current directory:
 cp config.example.toml config.toml
 ```
 
+**Recommended automation flow for code agents:**
+
+1. Ask the user to confirm the agent type, project name, `work_dir`, platform,
+   and credentials.
+2. Ask the user for `admin_from` if privileged commands such as `/dir` or
+   `/shell` should work after deployment. If they do not know their user ID yet,
+   start cc-connect once, tell them to send `/whoami`, and use the returned user
+   ID. Do not guess `admin_from`.
+3. Write `~/.cc-connect/config.toml` directly instead of waiting for an
+   interactive first-run template.
+4. Keep real secrets only in `~/.cc-connect/config.toml`; do not write them into
+   repo-tracked files.
+5. Start `cc-connect` once to validate the config before installing daemon/tmux
+   wrappers.
+
 The configuration has this structure:
 
 ```toml
@@ -153,6 +206,7 @@ level = "info"  # debug, info, warn, error
 # Each [[projects]] entry connects one code folder to one or more messaging platforms
 [[projects]]
 name = "my-project"
+# admin_from = "user_id_1"  # project-level privileged command allowlist
 
 [projects.agent]
 type = "claudecode"  # or "codex", "cursor", "gemini", "qoder", "opencode", "iflow"
@@ -180,6 +234,38 @@ mode = "default"
 
 # Add one or more platform sections below
 ```
+
+### Recommended Codex deployment profile
+
+If you are deploying **Codex** for ongoing chat control in this repo, ask the
+user for the intended admin account(s) first and write `admin_from` at the
+project level so privileged commands such as `/dir` work immediately.
+
+If the user does not know their IM user ID yet, start cc-connect once, have the
+user send `/whoami`, then write that returned ID into `admin_from` and restart
+the service. Do not guess admin IDs.
+
+```toml
+[[projects]]
+name = "my-project"
+admin_from = "user_id_1,user_id_2"
+
+[projects.agent]
+type = "codex"
+
+[projects.agent.options]
+work_dir = "/absolute/path/to/your/project"
+mode = "full-auto"
+```
+
+Notes:
+- `admin_from` is a **project-level** field; do not place it under
+  `[projects.platforms.options]`
+- `mode = "full-auto"` is the recommended Codex mode for autonomous deployment
+  (`Full Auto`)
+- avoid `admin_from = "*"` unless every allowed user is fully trusted
+- if you also want to restrict who can chat with the bot at all, configure the
+  platform-specific `allow_from` separately
 
 ## Step 4: Configure a Messaging Platform
 
@@ -473,6 +559,26 @@ level=INFO msg="engine started" project=my-project agent=claudecode platforms=1
 level=INFO msg="cc-connect is running" projects=1
 ```
 
+**Quick validation for code agents (recommended):**
+
+1. Start with the explicit global config path:
+
+   ```bash
+   cc-connect -config ~/.cc-connect/config.toml
+   ```
+
+2. Wait until you see startup lines equivalent to:
+   - `config loaded`
+   - `platform started`
+   - `engine started`
+   - `cc-connect is running`
+
+3. For Feishu, a successful credential check typically also logs
+   `feishu: bot identified`.
+
+4. After confirming startup, stop the foreground process with `Ctrl+C` and only
+   then move on to daemon mode or tmux helper scripts.
+
 ## Step 6: Chat Commands
 
 Once running, send messages to your bot on the configured platform. Available slash commands:
@@ -749,6 +855,11 @@ cc-connect daemon uninstall
 If you prefer a tmux-managed background process, or your environment does not
 have systemd/launchd, install the helper scripts into `~/.cc-connect`:
 
+- `tmux` must already be installed and available in `PATH`
+- `cc-connect` must already be installed and available in `PATH`
+- If you already have a source checkout, prefer the local script below instead
+  of piping a remote script over the network
+
 ```bash
 # From a source checkout
 bash ./scripts/install-tmux-service.sh ~/.cc-connect
@@ -774,9 +885,22 @@ Use them like this:
 ~/.cc-connect/stop.sh
 ```
 
+`status.sh` exits non-zero when the service is not running yet, which makes it a
+useful quick check in automation.
+
 If you need local-only environment variables such as proxies, copy
 `~/.cc-connect/env.example.sh` to `~/.cc-connect/env.sh` and edit it. The
 helper scripts will source `env.sh` automatically when present.
+
+If you built a custom binary somewhere other than `/usr/local/bin/cc-connect`,
+set this in `~/.cc-connect/env.sh` before starting:
+
+```bash
+export CC_CONNECT_BIN="/absolute/path/to/your/custom/cc-connect"
+```
+
+This is the safest way to ensure tmux launches your repo-built binary instead of
+an older published install that still happens to be first in `PATH`.
 
 ## Additional Features
 

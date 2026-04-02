@@ -43,6 +43,17 @@ they reveal a stable failure mode that future sessions are likely to hit again.
   3. Symlink the workspace path `/mnt/step3-abla/siming/.local/go` to that local install.
 - `proxy.golang.org` timed out here during module resolution.
 - `goproxy.cn` worked for module fetches in this environment.
+- Re-verify the recorded Go toolchain path before relying on it for source
+  builds. During the 2026-04-02 cc-connect install session, the symlink
+  `/mnt/step3-abla/siming/.local/go -> /root/.local/go1.25.0` still existed but
+  the target directory had disappeared, so `/mnt/step3-abla/siming/.local/go/bin/go`
+  failed with `No such file or directory`.
+- On this machine, `npm view cc-connect` could reach the npm registry, but
+  `npm install -g cc-connect` stalled inside the package's `postinstall`
+  downloader and left an empty `/usr/lib/node_modules/cc-connect`. A direct
+  GitHub release download of the versioned tarball succeeded immediately, so
+  manual binary install is the faster fallback here than trying to debug npm's
+  wrapper.
 
 ## 3. Network Rule of Thumb for This Repo
 
@@ -154,6 +165,14 @@ tail -n 80 /root/.cc-connect/logs/cc-connect.nohup.log
   - `/root/.cc-connect/start.sh`
   - `/root/.cc-connect/stop.sh`
   - `/root/.cc-connect/restart.sh`
+- The generated tmux wrapper bakes in `DEFAULT_BIN_PATH` from `command -v cc-connect`
+  at install time. On this machine it resolved to `/usr/local/bin/cc-connect`,
+  so the service kept launching the published release binary even while repo-local
+  builds existed under `codex_assets/`.
+- To switch the tmux-managed service to a repo-built binary, do one of these:
+  - replace `/usr/local/bin/cc-connect` with the freshly built binary
+  - reinstall the tmux helpers after the desired binary is first in `PATH`
+  - set `CC_CONNECT_BIN` in `/root/.cc-connect/env.sh` and then restart
 - After rebuilding from the repo, replace `/usr/local/bin/cc-connect` and restart the service. Do not assume `go build` alone changes the live bot.
 - After any functional code change in this repo, sync the rebuilt binary to the live `cc-connect` service in the same task unless the user explicitly says not to deploy yet.
 - Confirm the restarted service actually loaded the expected state by checking the startup log lines under `/root/.cc-connect/logs/cc-connect.nohup.log`.
